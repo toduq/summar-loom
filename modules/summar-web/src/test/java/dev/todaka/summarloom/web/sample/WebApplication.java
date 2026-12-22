@@ -3,6 +3,7 @@ package dev.todaka.summarloom.web.sample;
 import dev.todaka.summarloom.context.*;
 import dev.todaka.summarloom.http.*;
 import dev.todaka.summarloom.http.server.*;
+import dev.todaka.summarloom.logging.MDC;
 import dev.todaka.summarloom.web.*;
 import dev.todaka.summarloom.web.validation.*;
 import java.net.URI;
@@ -113,6 +114,21 @@ public class WebApplication {
         void raw(HttpServerRequest request, HttpServerResponse response) throws Exception {
             response.setHeader("X-Agent", String.valueOf(request.getAttribute("filtered")));
             response.getOutputStream().write("raw".getBytes());
+        }
+
+        @GetMapping("/log-context")
+        String logContext() {
+            String result = MDC.get("requestId") + " " + MDC.get("traceId") + " "
+                    + (MDC.get("requestStartTime") != null) + " " + MDC.get("leaked");
+            MDC.put("leaked", "to the next request");
+            return result;
+        }
+
+        @GetMapping("/fail-late")
+        void failLate(HttpServerResponse response) throws Exception {
+            response.getOutputStream().write(new byte[100_000]);
+            response.getOutputStream().flush();
+            throw new IllegalStateException("late");
         }
 
         @GetMapping("/fail/{kind}")

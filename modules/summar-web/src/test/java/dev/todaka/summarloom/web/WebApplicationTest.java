@@ -6,10 +6,13 @@ import dev.todaka.summarloom.context.ApplicationContext;
 import dev.todaka.summarloom.context.SummarApplication;
 import dev.todaka.summarloom.json.JsonMapper;
 import dev.todaka.summarloom.web.sample.WebApplication;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.List;
@@ -196,5 +199,32 @@ class WebApplicationTest {
             assertTrue(secureClient.send(HttpRequest.newBuilder(URI.create(base + "/fail/status")).build(),
                     HttpResponse.BodyHandlers.ofString()).body().contains("\"message\":\"it is gone\""));
         }
+    }
+
+    @Test
+    void identifiesRequestsInTheLog() throws Exception {
+        String trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        assertEquals("r-1 " + trace + " true null", get("/log-context", "X-Request-Id", "r-1",
+                "traceparent", "00-" + trace + "-00f067aa0ba902b7-01").body());
+        // On the same connection. Neither the values of the last request nor the invalid ones are used
+        String second = get("/log-context", "X-Request-Id", "a b", "traceparent",
+                "00-" + "0".repeat(32) + "-00f067aa0ba902b7-01").body();
+        assertTrue(second.matches("[0-9a-f-]{36} null true null"), second);
+    }
+
+    @Test
+    void logsFailuresWithTheRequest() throws Exception {
+        var output = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        System.setOut(new PrintStream(output, false, StandardCharsets.UTF_8));
+        try {
+            assertEquals(500, get("/fail/other", "X-Request-Id", "failing").statusCode());
+            assertThrows(java.io.IOException.class, () -> get("/fail-late", "X-Request-Id", "late"));
+        } finally {
+            System.setOut(original);
+        }
+        String log = output.toString(StandardCharsets.UTF_8);
+        assertTrue(log.contains("Request GET /fail/other failed requestId=failing requestStartTime="), log);
+        assertTrue(log.contains("Request handler failed requestId=late requestStartTime="), log);
     }
 }

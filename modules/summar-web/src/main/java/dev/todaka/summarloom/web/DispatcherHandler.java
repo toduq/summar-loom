@@ -48,6 +48,8 @@ final class DispatcherHandler implements HttpHandler {
 
     @Override
     public void handle(HttpServerRequest request, HttpServerResponse response) throws Exception {
+        // The server clears the context after the request, because it may still have to log a failure
+        RequestLogContext.fill(request);
         try {
             chain.doFilter(request, response);
         } catch (Exception e) {

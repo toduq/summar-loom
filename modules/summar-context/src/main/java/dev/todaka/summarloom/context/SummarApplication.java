@@ -1,5 +1,8 @@
 package dev.todaka.summarloom.context;
 
+import dev.todaka.summarloom.logging.Level;
+import dev.todaka.summarloom.logging.LogFormat;
+import dev.todaka.summarloom.logging.LoggingSystem;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -22,7 +25,8 @@ import java.util.Set;
  */
 public final class SummarApplication {
 
-    private static final String LOG_FORMAT = "java.util.logging.SimpleFormatter.format";
+    /** @param level the levels of loggers by name, or null */
+    record LoggingProperties(Map<String, Level> level) {}
 
     private final Class<?> primarySource;
     private Map<String, String> defaultProperties = Map.of();
@@ -43,14 +47,11 @@ public final class SummarApplication {
 
     /** Creates the beans, starts the application, and calls the runners. */
     public ApplicationContext run(String... args) {
-        if (System.getProperty(LOG_FORMAT) == null) {
-            // One line per message, unlike the default of the JDK
-            System.setProperty(LOG_FORMAT, "%1$tFT%1$tT.%1$tL%1$tz %4$-7s %3$s : %5$s%6$s%n");
-        }
-        System.Logger log = System.getLogger(primarySource.getName());
         long start = System.nanoTime();
         var environment = new StandardEnvironment(classLoader(), List.of(args), System.getenv(), Path.of(""),
                 defaultProperties);
+        configureLogging(environment);
+        System.Logger log = System.getLogger(primarySource.getName());
         if (!environment.getActiveProfiles().isEmpty()) {
             log.log(System.Logger.Level.INFO, "Active profiles: " + String.join(", ", environment.getActiveProfiles()));
         }
@@ -81,6 +82,12 @@ public final class SummarApplication {
                 default -> throw new IllegalStateException("The application failed to start", e);
             }
         }
+    }
+
+    private static void configureLogging(StandardEnvironment environment) {
+        var levels = environment.binder().bind("logging", LoggingProperties.class).level();
+        var format = environment.getProperty("logging.structured.format.console", LogFormat.class, LogFormat.TEXT);
+        LoggingSystem.configure(levels == null ? Map.of() : levels, format);
     }
 
     private ClassLoader classLoader() {
