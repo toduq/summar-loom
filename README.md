@@ -295,7 +295,7 @@ summar-loom/
 │   ├── summar-test/               ○ # Testing support for applications
 │   └── summar-bom/                ○ # Aligns the versions of all modules
 ├── specs/                           # Quint specifications, grouped by area
-│   ├── http/http1.qnt
+│   ├── http/http1.qnt, server.qnt
 │   ├── core/pool.qnt
 │   ├── mysql/session.qnt
 │   ├── postgres/session.qnt
@@ -435,6 +435,7 @@ A stable release requires every safety property to reach L3 or higher and the co
 | Redis session | Responses match the order of requests. Push notifications are never mistaken for ordinary responses. A connection that still watches keys is never reused |
 | Redis cluster | No command runs twice, or on a node that does not have the key. The result reported to the caller is the truth, or says that it is unknown |
 | HTTP/1.1 connection | A leftover body is never parsed as the next request. Each request gets exactly one final response, unless the connection closes |
+| HTTP server | Every connection returns its permit exactly once, after its socket is closed. Nothing blocks forever, whatever the client does. Shutdown finishes, does not cut requests before the time is up, and leaves nothing behind |
 | HTTP client / Elasticsearch | Non-idempotent requests that may have been processed are never retried automatically |
 | Shutdown | After new work stops being accepted, dependencies stay open until in-flight work finishes or the deadline passes |
 
@@ -443,13 +444,14 @@ A stable release requires every safety property to reach L3 or higher and the co
 | Specification | Level | Implementation |
 |---|---|---|
 | [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState` |
+| [`specs/http/server.qnt`](specs/http/server.qnt) | L3, for 2 permits | `HttpServer` and `ServerConnection`, not checked against the specification yet |
 | [`specs/core/pool.qnt`](specs/core/pool.qnt) | L3, for 2 connections and 4 tasks | `PoolState` |
 | [`specs/mysql/session.qnt`](specs/mysql/session.qnt) | L3 | `SessionState` |
 | [`specs/postgres/session.qnt`](specs/postgres/session.qnt) | L3 | `SessionState` |
 | [`specs/redis/session.qnt`](specs/redis/session.qnt) | L3 | `SessionState` |
 | [`specs/redis/cluster.qnt`](specs/redis/cluster.qnt) | L3, for 3 nodes and 5 redirects | `Redirects` |
 
-Every build replays 100 traces of each specification against the implementation. That waiting tasks are eventually served is not verified yet; the pool specification shows only that nobody waits while a connection is available. The cluster specification assumes that a slot begins to move at most once while a command is running; with more moves, the protocol of Redis itself allows a command to reach a node that has given the key away.
+Every build replays 100 traces of each specification against the implementation, except for `server.qnt`: the server has no separate state machine to replay them against. That shutdown finishes and that closing connections return everything is checked with TLC, assuming that threads make progress. That waiting tasks are eventually served is not verified yet; the pool specification shows only that nobody waits while a connection is available. The cluster specification assumes that a slot begins to move at most once while a command is running; with more moves, the protocol of Redis itself allows a command to reach a node that has given the key away.
 
 The other specifications are written together with their modules. CI verifies the specifications and checks that the traces are up to date. To do the same locally after changing a specification, run this with Node.js and Java installed:
 

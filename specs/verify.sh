@@ -10,12 +10,21 @@ trap 'rm -rf "$logs"' EXIT
 
 port=8830
 running=
-for spec in core/pool mysql/session postgres/session redis/session redis/cluster; do
+
+# start SPECIFICATION OPTIONS...
+start() {
+    spec=$1
+    shift
     port=$((port + 1))
-    ./quint.sh verify "$spec.qnt" --server-endpoint="localhost:$port" \
-        --inductive-invariant=inductive --invariant=safety >"$logs/$port" 2>&1 &
+    ./quint.sh verify "$spec.qnt" --server-endpoint="localhost:$port" "$@" >"$logs/$port" 2>&1 &
     running="$running $!:$port:$spec"
+}
+
+for spec in http/server core/pool mysql/session postgres/session redis/session redis/cluster; do
+    start "$spec" --inductive-invariant=inductive --invariant=safety
 done
+# What happens in the end can only be checked by TLC
+start http/server --backend=tlc --temporal=progress
 
 failed=0
 for entry in $running; do
