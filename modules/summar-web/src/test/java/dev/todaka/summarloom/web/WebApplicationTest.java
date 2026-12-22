@@ -161,6 +161,24 @@ class WebApplicationTest {
         assertEquals(403, get("/users/1", "X-Allowed", "no").statusCode());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "/users/1, no, 403,", "/users/1, late, 403, get", "/nothing, yes, 404,", "/users/abc, yes, 400, get",
+        "/users/0, yes, 404, get", "/fail/advice, yes, 502,", "/fail/other, yes, 500,",
+        "/fail-with-headers, yes, 500,",
+    })
+    void keepsHeadersOfFiltersAndInterceptorsInErrors(String path, String allowed, int status, String handler)
+            throws Exception {
+        var response = get(path, "X-Allowed", allowed);
+        assertEquals(status, response.statusCode());
+        assertEquals(List.of("yes"), response.headers().allValues("X-Filter"));
+        assertEquals(List.of("a=1", "b=2"), response.headers().allValues("Set-Cookie"));
+        assertEquals(handler, header(response, "X-Handler"));
+        assertEquals("application/json", header(response, "Content-Type"));
+        assertNull(header(response, "X-Controller"), "The controller has failed");
+        assertInstanceOf(Map.class, new JsonMapper().readValue(response.body(), Map.class));
+    }
+
     @Test
     void negotiatesMethodsAndTypes() throws Exception {
         assertEquals("GET, HEAD, DELETE, OPTIONS", header(send("PUT", "/users/1", null), "Allow"));
