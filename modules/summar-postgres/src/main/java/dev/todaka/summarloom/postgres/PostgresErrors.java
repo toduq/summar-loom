@@ -11,9 +11,12 @@ import dev.todaka.summarloom.sql.QueryTimeoutException;
 import dev.todaka.summarloom.sql.UncategorizedSqlException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** Selects the exception for an error of the server. */
 final class PostgresErrors {
+
+    private static final Pattern QUOTED = Pattern.compile("\".*\"", Pattern.DOTALL);
 
     private PostgresErrors() {}
 
@@ -27,11 +30,14 @@ final class PostgresErrors {
         return fields;
     }
 
+    /** The message does not contain values, neither those of parameters nor those stored in the database. */
     static DataAccessException translate(Map<Character, String> fields) {
         String state = fields.getOrDefault('C', "XX000");
         String message = fields.getOrDefault('M', "Unknown error");
-        if (fields.containsKey('D')) {
-            message += ". " + fields.get('D');
+        // The details (field D) are left out, because they quote the key or even the whole row
+        if (state.startsWith("22")) {
+            // Such as: invalid input syntax for type integer: "x". The value may contain quotes itself
+            message = QUOTED.matcher(message).replaceAll("\"...\"");
         }
         return switch (state) {
             case "23505", "23P01" -> new DuplicateKeyException(message, state, 0);

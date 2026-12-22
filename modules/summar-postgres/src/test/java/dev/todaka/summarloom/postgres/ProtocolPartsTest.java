@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.todaka.summarloom.postgres.PostgresOptions.ChannelBinding;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -50,6 +52,25 @@ class ProtocolPartsTest {
     })
     void replacesPlaceholders(String sql, String expected, int count) {
         assertEquals(new Placeholders(expected, count), Placeholders.parse(sql));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
+        "23505 | duplicate key value violates unique constraint \"item_name_key\" | Key (name)=(secret) already exists."
+                + " | duplicate key value violates unique constraint \"item_name_key\"",
+        "23502 | null value in column \"name\" of relation \"item\" violates not-null constraint"
+                + " | Failing row contains (1, null, secret)."
+                + " | null value in column \"name\" of relation \"item\" violates not-null constraint",
+        "22P02 | invalid input syntax for type integer: \"a \"secret\" b\" | | invalid input syntax for type integer: \"...\"",
+        "22003 | value \"secret\" is out of range for type integer | | value \"...\" is out of range for type integer",
+        "42P01 | relation \"missing\" does not exist | | relation \"missing\" does not exist",
+    })
+    void keepsValuesOutOfErrors(String state, String message, String detail, String expected) {
+        var fields = new HashMap<>(Map.of('C', state, 'M', message));
+        if (detail != null) {
+            fields.put('D', detail);
+        }
+        assertEquals(expected + " (SQLSTATE " + state + ")", PostgresErrors.translate(fields).getMessage());
     }
 
     /** The example of RFC 7677, except that PostgreSQL clients send an empty name. */
