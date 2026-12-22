@@ -1,0 +1,170 @@
+package dev.todaka.summarloom.web.sample;
+
+import dev.todaka.summarloom.context.*;
+import dev.todaka.summarloom.http.*;
+import dev.todaka.summarloom.http.server.*;
+import dev.todaka.summarloom.web.*;
+import dev.todaka.summarloom.web.validation.*;
+import java.net.URI;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+@SummarBootApplication
+public class WebApplication {
+
+    enum Color { RED, DARK_BLUE }
+
+    record User(long id, @NotBlank String name) {}
+
+    record Search(String q, int page, List<String> tags) {}
+
+    static class NotFound extends RuntimeException {
+        NotFound(String message) {
+            super(message);
+        }
+    }
+
+    @ResponseStatus(HttpStatus.CONFLICT)
+    static class Conflict extends RuntimeException {}
+
+    @RestController
+    @RequestMapping("/users")
+    static class UserController {
+
+        @GetMapping
+        List<User> list(@RequestParam(defaultValue = "1") @Min(1) int page, @RequestParam Optional<String> q) {
+            return List.of(new User(page, q.orElse("none")));
+        }
+
+        @GetMapping("/{id}")
+        User get(@PathVariable long id) {
+            if (id == 0) {
+                throw new NotFound("user 0");
+            }
+            return new User(id, "user");
+        }
+
+        @GetMapping("/me")
+        User me(@RequestHeader("X-Name") String name, @CookieValue(name = "session", required = false) String session) {
+            return new User(0, name + "/" + session);
+        }
+
+        @PostMapping
+        ResponseEntity<User> create(@Valid @RequestBody User user) {
+            return ResponseEntity.created(URI.create("/users/" + user.id())).body(user);
+        }
+
+        @DeleteMapping("/{id}")
+        @ResponseStatus(HttpStatus.NO_CONTENT)
+        void delete(@PathVariable long id) {
+        }
+
+        @ExceptionHandler
+        ResponseEntity<Map<String, String>> notFound(NotFound e) {
+            return ResponseEntity.status(404).body(Map.of("missing", e.getMessage()));
+        }
+    }
+
+    @RestController
+    static class MiscController {
+
+        @GetMapping("/text")
+        String text() {
+            return "<b>日本</b>";
+        }
+
+        @GetMapping(path = "/html", produces = MediaType.TEXT_HTML_VALUE)
+        String html() {
+            return "<b>x</b>";
+        }
+
+        @GetMapping("/bytes")
+        byte[] bytes() {
+            return new byte[] {1, 2};
+        }
+
+        @GetMapping("/stream")
+        StreamingResponseBody stream() {
+            return output -> {
+                for (int i = 0; i < 10_000; i++) {
+                    output.write("line\n".getBytes());
+                }
+            };
+        }
+
+        @GetMapping("/convert")
+        String convert(Color color, @RequestParam LocalDate date, @RequestParam List<Integer> ids, Integer missing) {
+            return color + " " + date + " " + ids + " " + missing;
+        }
+
+        @RequestMapping(path = "/search", method = {HttpMethod.GET, HttpMethod.POST})
+        Search search(Search search) {
+            return search;
+        }
+
+        @PostMapping(path = "/upper", consumes = MediaType.TEXT_PLAIN_VALUE)
+        String upper(@RequestBody String body) {
+            return body.toUpperCase(java.util.Locale.ROOT);
+        }
+
+        @GetMapping("/raw")
+        void raw(HttpServerRequest request, HttpServerResponse response) throws Exception {
+            response.setHeader("X-Agent", String.valueOf(request.getAttribute("filtered")));
+            response.getOutputStream().write("raw".getBytes());
+        }
+
+        @GetMapping("/fail/{kind}")
+        String fail(@PathVariable String kind) throws Exception {
+            throw switch (kind) {
+                case "conflict" -> new Conflict();
+                case "status" -> new ResponseStatusException(HttpStatus.GONE, "it is gone");
+                case "advice" -> new IllegalArgumentException("cause", new java.io.IOException("io"));
+                default -> new IllegalStateException("internal details");
+            };
+        }
+    }
+
+    @RestControllerAdvice
+    static class Advice {
+        @ExceptionHandler(java.io.IOException.class)
+        @ResponseStatus(HttpStatus.BAD_GATEWAY)
+        Map<String, String> handle(java.io.IOException e) {
+            return Map.of("handled", e.getMessage());
+        }
+
+        @ExceptionHandler
+        @ResponseStatus(HttpStatus.BAD_REQUEST)
+        List<ConstraintViolation> invalid(MethodArgumentNotValidException e) {
+            return e.getFieldErrors();
+        }
+    }
+
+    @Component
+    static class AttributeFilter implements Filter {
+        @Override
+        public void doFilter(HttpServerRequest request, HttpServerResponse response, FilterChain chain)
+                throws Exception {
+            if ("no".equals(request.getHeader("X-Allowed"))) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
+            request.setAttribute("filtered", "yes");
+            chain.doFilter(request, response);
+        }
+    }
+
+    @Configuration
+    static class WebConfig implements WebMvcConfigurer {
+        @Override
+        public void addInterceptors(InterceptorRegistry registry) {
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServerRequest request, HttpServerResponse response, HandlerMethod handler) {
+                    response.setHeader("X-Handler", handler.method().getName());
+                    return true;
+                }
+            }).addPathPatterns("/users/**").excludePathPatterns("/users/me");
+        }
+    }
+}

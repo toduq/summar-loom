@@ -1,0 +1,45 @@
+package dev.todaka.summarloom.web;
+
+import dev.todaka.summarloom.context.ApplicationContext;
+import dev.todaka.summarloom.context.AutoConfiguration;
+import dev.todaka.summarloom.context.Bean;
+import dev.todaka.summarloom.context.ConditionalOnMissingBean;
+import dev.todaka.summarloom.context.Configuration;
+import dev.todaka.summarloom.context.Import;
+import dev.todaka.summarloom.context.ObjectProvider;
+import dev.todaka.summarloom.context.Value;
+import dev.todaka.summarloom.json.JsonMapper;
+import java.time.Duration;
+import java.util.List;
+
+/** Starts a web server in every application that uses this module. */
+@Configuration(proxyBeanMethods = false)
+@Import(ServerProperties.class)
+public class WebAutoConfiguration implements AutoConfiguration {
+
+    @Override
+    public List<Class<?>> configurations() {
+        return List.of(WebAutoConfiguration.class);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    JsonMapper jsonMapper() {
+        return new JsonMapper();
+    }
+
+    @Bean
+    WebServer webServer(ServerProperties properties, ApplicationContext context, JsonMapper json,
+            ObjectProvider<Filter> filters, ObjectProvider<WebMvcConfigurer> configurers,
+            @Value("${summar.lifecycle.timeout-per-shutdown-phase:30s}") Duration shutdownTimeout) {
+        // Collects the controllers when the server starts, after all beans have been created
+        return new WebServer(properties, shutdownTimeout, () -> {
+            var interceptors = new InterceptorRegistry();
+            configurers.orderedStream().forEach(configurer -> configurer.addInterceptors(interceptors));
+            boolean includeMessage = properties.error() != null
+                    && properties.error().includeMessage() == ServerProperties.Error.IncludeMessage.ALWAYS;
+            return new DispatcherHandler(new ControllerMappings(context, json), filters.orderedStream().toList(),
+                    interceptors, json, includeMessage);
+        });
+    }
+}

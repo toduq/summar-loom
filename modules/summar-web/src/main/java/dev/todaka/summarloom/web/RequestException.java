@@ -7,8 +7,9 @@ import dev.todaka.summarloom.http.HttpStatus;
 public abstract sealed class RequestException extends RuntimeException
         permits HandlerMethodValidationException, HttpMediaTypeNotAcceptableException,
                 HttpMediaTypeNotSupportedException, HttpMessageNotReadableException,
-                HttpRequestMethodNotSupportedException, MethodArgumentNotValidException,
-                MethodArgumentTypeMismatchException, MissingRequestValueException, NoResourceFoundException {
+                HttpRequestMethodNotSupportedException, InvalidRequestException,
+                MethodArgumentNotValidException, MethodArgumentTypeMismatchException,
+                MissingRequestValueException, NoResourceFoundException {
 
     private final HttpStatus status;
     private final HttpHeaders headers = new HttpHeaders();

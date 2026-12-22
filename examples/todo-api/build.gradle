@@ -1,3 +1,12 @@
 plugins {
     id 'summar.java-base'
+    id 'application'
+}
+
+dependencies {
+    implementation project(':summar-web')
+}
+
+application {
+    mainClass = 'com.example.todo.TodoApplication'
 }
