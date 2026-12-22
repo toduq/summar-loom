@@ -300,6 +300,7 @@ summar-loom/
 │   ├── mysql/session.qnt
 │   ├── postgres/session.qnt
 │   ├── redis/session.qnt, cluster.qnt
+│   ├── vulnerability-survey.md      # Which properties to specify, learned from known vulnerabilities
 │   ├── verify.sh                    # Verifies all specifications
 │   └── generate-traces.sh           # Regenerates the traces for the conformance tests
 ├── verification/                  ○ # Fuzzing, tests against real servers, benchmarks
