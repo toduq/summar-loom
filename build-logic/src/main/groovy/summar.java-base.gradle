@@ -16,7 +16,7 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 25
     // -parameters: bean injection and web binding rely on parameter names
-    options.compilerArgs += ['-parameters', '-Xlint:all,-serial,-processing', '-Werror']
+    options.compilerArgs += ['-parameters', '-Xlint:all,-serial,-processing,-missing-explicit-ctor', '-Werror']
 }
 
 def libs = extensions.getByType(VersionCatalogsExtension).named('libs')
