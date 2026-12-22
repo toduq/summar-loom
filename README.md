@@ -1,11 +1,61 @@
 # Summar Loom
 
-**A Java web framework that runs on nothing but the JDK, built for virtual threads.**
+**The Spring Boot programming model on nothing but the JDK, built for virtual threads.**
 
-Summar Loom implements its own HTTP server, JSON library, HTTP client, and drivers for PostgreSQL, MySQL, Redis, and Elasticsearch, with zero external runtime dependencies. Concurrency and protocol state transitions are specified in [Quint](https://github.com/quint-co/quint), and the implementation is checked against those verified specifications.
+Summar Loom offers the annotations, dependency injection, and configuration that Spring Boot developers know, on top of its own implementation: an HTTP server, a JSON library, an HTTP client, and drivers for PostgreSQL, MySQL, Redis, and Elasticsearch, with zero external runtime dependencies. Concurrency and protocol state transitions are specified in [Quint](https://github.com/quint-co/quint), and the implementation is checked against those verified specifications.
 
 > [!IMPORTANT]
-> **This project is in the design phase. There is no working code yet.** This README doubles as the design document: unless noted otherwise, the APIs, modules, and commands below are planned, not available.
+> **This project is at an early stage and not ready for production.** Web applications with JSON APIs already work; the database drivers and the HTTP client do not exist yet. This README doubles as the design document, and marks what is still planned. Nothing has been published to Maven Central so far.
+
+## Quick start
+
+```java
+@SummarBootApplication
+public class TodoApplication {
+    public static void main(String[] args) {
+        SummarApplication.run(TodoApplication.class, args);
+    }
+}
+
+public record TodoRequest(@NotBlank @Size(max = 100) String title, boolean done) {}
+
+@RestController
+@RequestMapping("/todos")
+public class TodoController {
+
+    private final TodoService service;
+
+    public TodoController(TodoService service) {
+        this.service = service;
+    }
+
+    @GetMapping("/{id}")
+    public Todo get(@PathVariable long id) {
+        return service.find(id);
+    }
+
+    @PostMapping
+    public ResponseEntity<Todo> create(@Valid @RequestBody TodoRequest request) {
+        Todo todo = service.create(request);
+        return ResponseEntity.created(URI.create("/todos/" + todo.id())).body(todo);
+    }
+
+    @ExceptionHandler
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public Map<String, String> notFound(TodoNotFoundException e) {
+        return Map.of("message", e.getMessage());
+    }
+}
+```
+
+The complete application is in [`examples/todo-api`](examples/todo-api). With JDK 25 installed, run it like this:
+
+```sh
+./gradlew :examples:todo-api:run
+curl -i localhost:8080/todos -H 'Content-Type: application/json' -d '{"title": "Try Summar Loom"}'
+```
+
+Applications must be compiled with `-parameters`, because names of parameters are used for injection and binding. In Gradle, add `options.compilerArgs << '-parameters'` to the `JavaCompile` tasks.
 
 ## Why
 
@@ -30,7 +80,7 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Zero runtime dependencies | Only JDK modules are used. Even `java.sql` (JDBC) and `java.net.http` are excluded |
 | Java 25 or later | No APIs that are in preview in JDK 25. Structured Concurrency stays out of the public API until it is final |
 | Blocking I/O only | One task, one virtual thread. No `Future`, callback, or reactive APIs are exposed |
-| Explicit wiring | No classpath scanning, annotation-based DI, AOP proxies, or auto-configuration. Read `main` to see how the application is assembled |
+| Familiar to Spring Boot users | The same annotations, dependency injection, and configuration, in our own packages. When a behavior is in doubt, we follow the documented behavior of Spring Boot, simplified where that pays off |
 | Mandatory limits and deadlines | Every I/O operation has a deadline; every buffer, queue, and pool has a limit. Nothing is unbounded by default |
 | Fail safe | Connections in an uncertain state are discarded, never reused. An unknown outcome is never reported as success or failure |
 
@@ -38,103 +88,98 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 
 ### Non-goals
 
-- Compatibility with the Servlet, JDBC, or Spring APIs
-- An ORM (we stop at SQL and record mapping)
+- Binary compatibility with Spring, Servlet, or JDBC. The concepts and names match, but the packages differ, and libraries written for those APIs do not work
+- Server-side view templates and an ORM (we stop at JSON, SQL, and record mapping)
 - Reactive or asynchronous APIs
 - Support for Java 24 or earlier
 - Custom implementations of TLS or cryptographic algorithms
 - HTTP/3 (the JDK has no public QUIC API)
 
-## What it should feel like
+## Programming model
 
-```java
-import module dev.todaka.summarloom.app;
-import module dev.todaka.summarloom.postgres;
-import module dev.todaka.summarloom.web;
+### What works today
 
-record User(long id, String name) {}
-record CreateUser(String name) {}
+| Area | Supported |
+|---|---|
+| Beans | `@Component`, `@Service`, `@Repository`, `@Configuration`, `@Bean`, `@Import`, component scanning, singleton and prototype `@Scope`, `@Lazy`, `@Order` |
+| Injection | Constructors, fields, and methods with `@Autowired`; `@Qualifier`, `@Primary`, `@Value`; generic types, `List<T>`, `Map<String, T>`, `Optional<T>`, `ObjectProvider<T>` |
+| Conditions | `@Profile`, `@ConditionalOnProperty`, `@ConditionalOnMissingBean`, auto-configuration by libraries |
+| Lifecycle | `@PostConstruct`, `@PreDestroy`, `AutoCloseable` beans, `CommandLineRunner`, `ApplicationRunner`, `@EventListener` |
+| Configuration | `application.yml` and `application.properties`, profiles, environment variables, command line arguments, relaxed names, placeholders, `@ConfigurationProperties` for records and JavaBeans |
+| Controllers | `@RestController`, `@RequestMapping` and its shortcuts, `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@CookieValue`, `@RequestBody`, `@ModelAttribute`, `ResponseEntity`, `StreamingResponseBody` |
+| Errors | `@ExceptionHandler`, `@RestControllerAdvice`, `@ResponseStatus`, `ResponseStatusException`, the JSON error format of Spring Boot |
+| Validation | `@Valid` with `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size`, `@Min`, `@Max`, `@Positive`, `@PositiveOrZero`, `@Email`, `@Pattern`, also directly on parameters |
+| Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer` |
 
-void main() {
-    var config = Config.fromEnv();
+Data access will follow the same model, with `@Transactional` and a template for SQL (planned).
 
-    var db = Postgres.open(config.require("DATABASE_URL"), options -> options
-            .maxConnections(20)
-            .acquireTimeout(Duration.ofSeconds(2))
-            .queryTimeout(Duration.ofSeconds(5)));
+### Settings
 
-    var router = Router.create()
-            .use(Middleware.requestId(), Middleware.accessLog())
-            .get("/users/{id}", req -> db
-                    .query("SELECT id, name FROM users WHERE id = $1", req.path("id").asLong())
-                    .optional(User.class)
-                    .map(Response::json)
-                    .orElseGet(Response::notFound))
-            .post("/users", req -> {
-                var input = req.json(CreateUser.class);
-                var user = db.transaction(tx -> tx
-                        .query("INSERT INTO users (name) VALUES ($1) RETURNING id, name", input.name())
-                        .single(User.class));
-                return Response.created("/users/" + user.id(), user);
-            });
+| Property | Default | Meaning |
+|---|---|---|
+| `server.port` | `8080` | Port to listen on; `0` selects a free one |
+| `server.address` | all | Address to listen on |
+| `server.shutdown` | `graceful` | `immediate` does not wait for requests in progress |
+| `summar.lifecycle.timeout-per-shutdown-phase` | `30s` | How long a graceful shutdown waits |
+| `server.max-connections` | `8192` | Connections served at once; others wait in the backlog |
+| `server.max-http-request-header-size` | `8KB` | Limit for the request line and all headers |
+| `server.max-http-request-body-size` | `2MB` | Limit for request bodies |
+| `server.connection-timeout` | `20s` | How long to wait for a slow client |
+| `server.keep-alive-timeout` | `60s` | How long idle connections are kept |
+| `server.ssl.key-store`, `server.ssl.key-store-password` | — | Enable HTTPS |
+| `server.error.include-message` | `never` | `always` adds exception messages to error responses |
+| `summar.profiles.active` | — | Active profiles |
 
-    // On SIGTERM: stop accepting requests, wait for in-flight requests, then close db
-    App.create()
-            .manage(db)
-            .http(8080, router)
-            .run();
-}
-```
+### Differences from Spring Boot
 
-- Values are always sent as bind parameters, separately from the SQL. They are never interpolated into the statement.
-- A transaction commits when the block returns normally and rolls back when it throws.
-- If the connection drops before the commit is acknowledged, a dedicated `CommitUnknownException` reports that the outcome is unknown.
+These simplifications are deliberate:
+
+- Annotations live in `dev.todaka.summarloom.*`. Properties that start with `spring.` start with `summar.` instead.
+- Circular dependencies are always an error.
+- YAML is limited to what configuration files need. Anchors, tags, and flow maps are rejected with an error instead of being misread.
+- Request bodies have a size limit by default, and paths containing encoded slashes or `..` are rejected.
+- A returned `String` is sent as `text/plain` unless `produces` says otherwise, whatever the client accepts.
+- JSON numbers with a fraction are not silently truncated to integers.
+- There is no view rendering, so `@Controller` methods need `@ResponseBody` or `ResponseEntity`.
+- There are no AOP proxies yet, so `@Transactional`, `@Async`, and `@Scheduled` do not exist.
 
 ## Project structure
 
 Summar Loom is a multi-project Gradle build with one repository and one version. Each project under `modules/` is also one JPMS module, so applications can pick only what they need.
+
+Modules marked with ○ are planned.
 
 ```text
 summar-loom/
 ├── settings.gradle
 ├── gradle/
 │   ├── wrapper/
-│   ├── libs.versions.toml         # Versions of test-only libraries
-│   └── verification-metadata.xml  # Checksums of everything the build downloads
-├── build-logic/                   # Shared build conventions, using Gradle core plugins only
-├── bom/                           # summar-bom: aligns the versions of all modules
+│   ├── libs.versions.toml           # Versions of test-only libraries
+│   └── verification-metadata.xml    # Checksums of everything the build downloads
+├── build-logic/                     # Shared build conventions, using Gradle core plugins only
 ├── modules/
-│   ├── summar-core/               # Connections, TLS, deadlines, bounded buffers, pooling, telemetry API
-│   ├── summar-json/               # JSON reading and writing, record mapping
-│   ├── summar-http/               # HTTP types and codec shared by server and client
-│   ├── summar-http-server/        # HTTP server
-│   ├── summar-http-client/        # HTTP client
-│   ├── summar-sql/                # Rows, record mapping, transactions, migrations
-│   ├── summar-postgres/           # PostgreSQL driver
-│   ├── summar-mysql/              # MySQL driver
-│   ├── summar-redis/              # Redis driver
-│   ├── summar-elasticsearch/      # Elasticsearch client
-│   ├── summar-web/                # Routing, middleware, validation, authentication building blocks
-│   ├── summar-app/                # Configuration, startup and shutdown, health checks
-│   └── summar-test/               # Testing support for applications
-├── specs/                         # Quint specifications, grouped by area
-│   ├── core/                      #   pool.qnt, deadline.qnt
-│   ├── http/                      #   http1.qnt, http2.qnt, client_retry.qnt
-│   ├── postgres/                  #   session.qnt, cancel.qnt
-│   ├── mysql/                     #   session.qnt
-│   ├── redis/                     #   pipeline.qnt
-│   ├── elasticsearch/             #   retry.qnt
-│   └── app/                       #   shutdown.qnt
-├── verification/                  # Verification code, never published
-│   ├── conformance/               #   Replays Quint traces against the implementation
-│   ├── fuzz/                      #   Parser fuzzing and regression corpora
-│   ├── integration/               #   Tests against real servers
-│   └── benchmarks/
-├── examples/                      # Sample applications
-└── docs/
-    ├── adr/                       # Architecture decision records
-    ├── protocols/                 # Protocol references and supported scope
-    └── assurance.md               # Verification status of each property
+│   ├── summar-core/                 # Connections, deadlines, bounded buffers, generic types
+│   ├── summar-json/                 # JSON reading and writing, record and JavaBean mapping
+│   ├── summar-http/                 # HTTP types and codec shared by server and client
+│   ├── summar-http-server/          # HTTP server
+│   ├── summar-context/              # Dependency injection, configuration, application startup
+│   ├── summar-web/                  # Controllers, validation, web server auto-configuration
+│   ├── summar-http-client/        ○ # HTTP client
+│   ├── summar-sql/                ○ # Row mapping, transactions, migrations
+│   ├── summar-postgres/           ○ # PostgreSQL driver
+│   ├── summar-mysql/              ○ # MySQL driver
+│   ├── summar-redis/              ○ # Redis driver
+│   ├── summar-elasticsearch/      ○ # Elasticsearch client
+│   ├── summar-actuator/           ○ # Health checks, metrics
+│   ├── summar-test/               ○ # Testing support for applications
+│   └── summar-bom/                ○ # Aligns the versions of all modules
+├── specs/                           # Quint specifications, grouped by area
+│   ├── http/http1.qnt
+│   └── generate-traces.sh           # Regenerates the traces for the conformance tests
+├── verification/                  ○ # Fuzzing, tests against real servers, benchmarks
+├── examples/
+│   └── todo-api/
+└── docs/                          ○ # Decision records, protocol references, assurance levels
 ```
 
 ### Naming
@@ -147,77 +192,85 @@ summar-loom/
 
 ### Module dependencies
 
+Dashed boxes are planned.
+
 ```mermaid
 graph TD
-  app[summar-app] --> server[summar-http-server]
-  web[summar-web] --> json[summar-json]
-  web --> http[summar-http]
-  server --> http
+  web[summar-web] --> context[summar-context]
+  web --> json[summar-json]
+  web --> server[summar-http-server]
+  server --> http[summar-http]
   client[summar-http-client] --> http
   es[summar-elasticsearch] --> client
   es --> json
   pg[summar-postgres] --> sql[summar-sql]
   my[summar-mysql] --> sql
-  sql --> core[summar-core]
-  redis[summar-redis] --> core
+  sql --> context
+  redis[summar-redis] --> core[summar-core]
   http --> core
   json --> core
+  context --> core
+
+  classDef planned stroke-dasharray: 5 5
+  class client,es,pg,sql,my,redis planned
 ```
 
 These boundaries must hold:
 
 - Dependencies follow the arrows only, with no cycles.
-- `summar-web` knows nothing about the server implementation, so handlers can be tested without sockets.
-- `summar-web` and the database drivers do not depend on each other. Each driver is usable on its own.
+- `summar-context` knows nothing about the web. Command line applications can use it on its own.
+- Libraries contribute beans through the `AutoConfiguration` service, and applications can replace them with their own beans.
+- `summar-web` and the database drivers do not depend on each other.
 - `summar-sql` contains only what databases genuinely share. Features such as `COPY` and `LISTEN/NOTIFY` are exposed by the driver itself, not reduced to a lowest common denominator.
-- Internal packages are never exported.
+- Internal packages are never exported, except to other Summar Loom modules by name.
 
-Each driver has three layers: a **codec** (bytes to and from messages), a **state machine** (transitions with no I/O), and a **transport** (sockets and deadlines). Codecs are verified by fuzzing, state machines against Quint, and transports with real servers. This separation is what makes the verification strategy work.
+Protocol implementations have three layers: a **codec** (bytes to and from messages), a **state machine** (transitions with no I/O), and a **transport** (sockets and deadlines). Codecs are verified by fuzzing, state machines against Quint, and transports with real servers. This separation is what makes the verification strategy work.
 
 ### Build
 
 - Gradle with the Groovy DSL, using a Java 25 toolchain. Shared conventions live in `build-logic/` as precompiled script plugins.
 - Only plugins bundled with Gradle are allowed, such as `java-library`, `java-platform`, `maven-publish`, and `signing`. The Groovy DSL is chosen because the `kotlin-dsl` plugin has to be downloaded separately.
 - The Gradle distribution is pinned by checksum in the wrapper configuration, and test libraries are pinned through dependency verification.
-- Artifacts are published in Maven format, so both Maven and Gradle projects can use them.
+- Artifacts will be published in Maven format, so both Maven and Gradle projects can use them.
+- `./gradlew build` compiles everything, runs all tests, and checks the dependencies. It requires JDK 25.
 
 ## Scope
 
-"Initial" means before the first stable release; "Later" lists candidates for afterwards. For external servers, we target versions still supported by their maintainers.
+"Planned" means before the first stable release; "Later" lists candidates for afterwards. For external servers, we target versions still supported by their maintainers.
 
-| Area | Initial | Later |
-|---|---|---|
-| HTTP server | HTTP/1.1, TLS, keep-alive, streaming, multipart, SSE, graceful shutdown | HTTP/2, WebSocket |
-| HTTP client | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
-| JSON | RFC 8259, records and sealed interfaces, streaming, depth and size limits | JSON Schema |
-| PostgreSQL | Protocol 3.0, TLS, SCRAM-SHA-256, extended queries, prepared statements, cursors, cancellation | `COPY`, `LISTEN/NOTIFY`, pipelining |
-| MySQL | Protocol 4.1, TLS, `caching_sha2_password`, prepared statements, streaming | Multiple result sets |
-| Redis | RESP2 / RESP3, TLS, ACL authentication, pipelining, `MULTI`, Lua, Pub/Sub | Cluster, Sentinel, Streams |
-| Elasticsearch | Document CRUD, search, bulk, PIT, API key authentication, multiple nodes | Typed Query DSL |
-| Web | Routing, middleware, validation, CORS, CSRF, cookies, sessions, static files | OpenAPI, OIDC / JWT verification |
-| Operations | Environment and file configuration, structured logging, metrics, trace context, health checks | OTLP export, scheduled jobs |
+| Area | Available | Planned | Later |
+|---|---|---|---|
+| HTTP server | HTTP/1.1, TLS, keep-alive, streaming, graceful shutdown | Multipart, SSE | HTTP/2, WebSocket |
+| JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
+| Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
+| Application | Dependency injection, configuration, lifecycle, events | `@Transactional`, `@Scheduled`, `@Async`, structured logging, metrics, trace context, health checks | OTLP export |
+| HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
+| PostgreSQL | — | Protocol 3.0, TLS, SCRAM-SHA-256, extended queries, prepared statements, cursors, cancellation | `COPY`, `LISTEN/NOTIFY`, pipelining |
+| MySQL | — | Protocol 4.1, TLS, `caching_sha2_password`, prepared statements, streaming | Multiple result sets |
+| Redis | — | RESP2 / RESP3, TLS, ACL authentication, pipelining, `MULTI`, Lua, Pub/Sub | Cluster, Sentinel, Streams |
+| Elasticsearch | — | Document CRUD, search, bulk, PIT, API key authentication, multiple nodes | Typed Query DSL |
 
 ### Coming from Spring Boot
 
 | Spring Boot | Summar Loom |
 |---|---|
-| Spring MVC + Tomcat | `summar-web` + `summar-http-server` |
+| Spring Framework core, `application.yml` | `summar-context` |
+| Spring MVC + Hibernate Validator | `summar-web` |
+| Tomcat | `summar-http-server` |
 | Jackson | `summar-json` |
-| JdbcTemplate + HikariCP + JDBC driver | `summar-postgres` / `summar-mysql` (pool included) |
-| `@Transactional` | `db.transaction(tx -> ...)` |
-| Spring Data Redis / Elasticsearch | `summar-redis` / `summar-elasticsearch` |
-| RestClient | `summar-http-client` |
-| Flyway / Liquibase | Migrations in `summar-sql` |
-| DI container | Constructors and `main` |
-| `application.yml` + Actuator | `summar-app` |
+| JdbcTemplate + HikariCP + JDBC driver | `summar-postgres` / `summar-mysql`, pool included (planned) |
+| Spring Data Redis / Elasticsearch | `summar-redis` / `summar-elasticsearch` (planned) |
+| RestClient | `summar-http-client` (planned) |
+| Flyway / Liquibase | Migrations in `summar-sql` (planned) |
+| Actuator | `summar-actuator` (planned) |
 
 ## Concurrency model
 
-- **One virtual thread per request.** Virtual threads are never pooled. Concurrent work and connections are limited explicitly instead.
-- **Queues are bounded too.** When a pool is exhausted, callers wait until their deadline. Once the waiter limit is reached, further callers fail immediately.
-- **Deadlines propagate.** The request deadline is carried in a `ScopedValue`, so database and outbound HTTP calls cannot outlast the time remaining.
+- **One virtual thread per connection.** It serves the requests of the connection one after the other. Virtual threads are never pooled; the number of connections is limited instead.
+- **Queues are bounded too (planned).** When a pool is exhausted, callers wait until their deadline. Once the waiter limit is reached, further callers fail immediately.
+- **Deadlines propagate (planned).** The request deadline is carried in a `ScopedValue`, so database and outbound HTTP calls cannot outlast the time remaining.
 - **Cancellation uses interruption.** A connection interrupted during I/O never returns to the pool.
-- **Pinning is avoided.** JDK 24 removed most pinning caused by `synchronized`, but cases such as native calls remain, so we monitor for it with JFR.
+- **Pinning is avoided.** JDK 24 removed most pinning caused by `synchronized`, but cases such as native calls remain, so they need to be watched for with JFR.
 
 ## Verification with Quint
 
@@ -252,9 +305,22 @@ A stable release requires every safety property to reach L3 or higher and the co
 | HTTP client / Elasticsearch | Non-idempotent requests that may have been processed are never retried automatically |
 | Shutdown | After new work stops being accepted, dependencies stay open until in-flight work finishes or the deadline passes |
 
+### Current state
+
+| Specification | Level | Implementation |
+|---|---|---|
+| [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState`, checked by replaying 100 traces on every build |
+
+The other specifications are written together with their modules. Specifications are not verified automatically yet; until there is a CI job, run this after changing one:
+
+```sh
+npx @informalsystems/quint@0.35.0 verify specs/http/http1.qnt --inductive-invariant=inductive --invariant=safety
+./specs/generate-traces.sh
+```
+
 ### Example specification
 
-A simplified connection pool:
+A simplified connection pool, as the database drivers will need it:
 
 ```quint
 module pool {
@@ -338,7 +404,7 @@ If you remove the `not(c.in(dirty))` condition from `release`, Quint reports a c
 - Before the first stable release, we will set up private vulnerability reporting, a supported-versions policy, and an advisory process.
 - Releases will be signed, reproducible, and accompanied by an SBOM.
 
-CI enforces zero dependencies. A custom Gradle check fails the build if a published module's runtime classpath contains anything other than Summar Loom modules, and `jdeps` detects references to JDK modules that are not on the allowlist.
+The build enforces zero dependencies. A custom Gradle check fails if a published module's runtime classpath contains anything other than Summar Loom modules, and the module descriptors list every JDK module in use. So far, that is `java.base` alone.
 
 ## Developing with AI
 
@@ -359,19 +425,20 @@ The order reflects dependencies and risk. We first build a complete slice throug
 
 | Milestone | Contents | Done when |
 |---|---|---|
-| M0 Foundation | Build, CI, dependency checks, connection pool specification and implementation, trace replay | CI runs the full path from specification to implementation |
-| M1 Minimal web | core, json, HTTP/1.1 server, web, app | A sample JSON API runs and shuts down safely |
-| M2 PostgreSQL | sql, postgres, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
+| M0 Foundation | Build, dependency checks, trace replay (done); CI, connection pool specification and implementation | CI runs the full path from specification to implementation |
+| M1 Minimal web | core, json, HTTP/1.1 server, context, web (done) | A sample JSON API runs and shuts down safely |
+| M2 PostgreSQL | sql, postgres, `@Transactional`, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
 | M3 HTTP client | http-client, elasticsearch | Retry and node failure tests pass |
 | M4 More data stores | redis, mysql | Integration tests pass for all supported versions |
-| M5 Stabilization | Security review, performance, API cleanup, documentation | The verification requirements for a stable release are met |
+| M5 Stabilization | Remaining web features, security review, performance, API cleanup, documentation | The verification requirements for a stable release are met |
 | Later | HTTP/2, WebSocket, OIDC, Redis Cluster, and more | — |
 
 After M0 and M2, we will compare the verification effort with the defects it found and decide whether to continue or adjust the approach.
 
 ## Open questions
 
-- **Record mapping:** start with reflection, measure it, then consider code generation with the Class-File API.
+- **Reflection:** controllers, beans, and JSON use reflection for now. After measuring it, we may generate code with the Class-File API, which `@Configuration` classes already use.
+- **Logging:** messages go to `System.Logger`, which the JDK routes to `java.util.logging`. Messages can get lost during shutdown, and levels cannot be set in `application.yml` yet.
 - **JDK baseline:** the minimum is Java 25. Whether to raise it will be decided when the next LTS is released.
 
 ## License
