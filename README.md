@@ -112,6 +112,7 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Errors | `@ExceptionHandler`, `@RestControllerAdvice`, `@ResponseStatus`, `ResponseStatusException`, the JSON error format of Spring Boot |
 | Validation | `@Valid` with `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size`, `@Min`, `@Max`, `@Positive`, `@PositiveOrZero`, `@Email`, `@Pattern`, also directly on parameters |
 | Logging | `Logger` with levels, lazy messages, and attributes; `MDC`; text or JSON output |
+| Sessions | `HttpSession` as a parameter or with `HttpSession.getSession(request)`, in memory or in a `SessionRepository` of the application |
 | Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer`, `MethodInterceptor` for beans |
 | SQL | `JdbcClient`, `JdbcTemplate`, `RowMapper`, mapping to records and JavaBeans, streaming, a connection pool, exceptions by cause such as `DuplicateKeyException` |
 | Transactions | `@Transactional` with propagation, isolation, timeout, and rollback rules; `TransactionTemplate` |
@@ -264,6 +265,59 @@ In a cluster:
 - `delete`, `unlink`, `countExistingKeys`, `multiGet`, and `multiSet` accept keys of different slots and are then not atomic. Everything else that uses several keys, including transactions, needs keys of one slot: give them a common part in braces, such as `{user:1}:name` and `{user:1}:email`.
 - Replicas are never read, because their data can be outdated.
 
+### Using sessions
+
+A controller method with an `HttpSession` parameter gets the session of the client, which is created if there is none:
+
+```java
+@PostMapping("/login")
+public void login(@Valid @RequestBody Credentials credentials, HttpSession session) {
+    Account account = accounts.authenticate(credentials);
+    session.changeSessionId();    // A cookie known before the login must not become valid
+    session.setAttribute("userId", account.id());
+}
+
+@PostMapping("/logout")
+public void logout(HttpSession session) {
+    session.invalidate();
+}
+```
+
+To protect paths and to pass the user on, combine it with an interceptor and an argument resolver:
+
+```java
+@Component
+public class LoginConfig implements WebMvcConfigurer {
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(new LoginInterceptor()).addPathPatterns("/api/**").excludePathPatterns("/api/login");
+    }
+
+    @Override
+    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+        resolvers.add(new CurrentUserResolver());    // Supplies parameters such as @CurrentUser long userId
+    }
+}
+
+public class LoginInterceptor implements HandlerInterceptor {
+    @Override
+    public boolean preHandle(HttpServerRequest request, HttpServerResponse response, HandlerMethod handler) {
+        HttpSession session = HttpSession.getSession(request, false);
+        Long userId = session == null ? null : session.getAttribute("userId", Long.class);
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        request.setAttribute("userId", userId);
+        return true;
+    }
+}
+```
+
+Prefer interceptors to filters for this: their patterns are matched against the same decoded path as the controllers, whereas `getRequestURI()` returns the path as sent, in which `/%61pi` is another way to write `/api`.
+
+Sessions are kept in memory and are lost when the application stops. To keep them elsewhere, declare a bean that implements the four methods of `SessionRepository`.
+
 ### Storing passwords
 
 Add the module `summar-security`, and declare the encoder as a bean:
@@ -300,6 +354,12 @@ It uses the PBKDF2 of the JDK with 600,000 iterations. bcrypt, scrypt, and Argon
 | `server.max-http-request-body-size` | `2MB` | Limit for request bodies |
 | `server.connection-timeout` | `20s` | How long to wait for a slow client |
 | `server.keep-alive-timeout` | `60s` | How long idle connections are kept |
+| `server.session.timeout` | `30m` | How long a session lasts without requests |
+| `server.session.max-sessions` | `100000` | Sessions in memory; more are refused with status 503 |
+| `server.session.cookie.name` | `SESSION` | Name of the cookie; browsers protect names that start with `__Host-` better, but need TLS |
+| `server.session.cookie.secure` | if TLS is used | Set it to `true` behind a proxy that handles TLS |
+| `server.session.cookie.same-site` | `lax` | `strict` or `none` |
+| `server.session.cookie.max-age` | — | How long browsers keep the cookie after the last request; by default, until they are closed |
 | `server.ssl.key-store`, `server.ssl.key-store-password` | — | Enable HTTPS |
 | `server.error.include-message` | `never` | `always` adds exception messages to error responses |
 | `summar.profiles.active` | — | Active profiles |
@@ -331,6 +391,7 @@ These simplifications are deliberate:
 - Request bodies have a size limit by default, and paths containing encoded slashes or `..` are rejected.
 - A returned `String` is sent as `text/plain` unless `produces` says otherwise, whatever the client accepts.
 - In error responses, headers set by filters and interceptors are kept. Those set by the controller that failed are dropped.
+- Attributes of sessions are stored as JSON as soon as they are set. `getAttribute` needs the type and returns a copy, and `getId` returns a hash of the cookie. Sessions are not available as `request.getSession()`, because the HTTP server does not know them.
 - A `HandlerMethodArgumentResolver` receives the `java.lang.reflect.Parameter`. It is asked before a parameter is bound to the request, so that clients cannot supply its value.
 - JSON numbers with a fraction are not silently truncated to integers.
 - There is no view rendering, so `@Controller` methods need `@ResponseBody` or `ResponseEntity`.
@@ -384,6 +445,7 @@ summar-loom/
 │   ├── mysql/session.qnt
 │   ├── postgres/session.qnt
 │   ├── redis/session.qnt, cluster.qnt
+│   ├── web/session.qnt
 │   ├── vulnerability-survey.md      # Which properties to specify, learned from known vulnerabilities
 │   ├── verify.sh                    # Verifies all specifications
 │   └── generate-traces.sh           # Regenerates the traces for the conformance tests
@@ -459,7 +521,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 |---|---|---|---|
 | HTTP server | HTTP/1.1, TLS, keep-alive, streaming, graceful shutdown | Multipart, SSE | HTTP/2, WebSocket |
 | JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
-| Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
+| Web | Routing, filters, interceptors, validation, error handling, sessions | CORS, CSRF, static files | OpenAPI, OIDC / JWT verification |
 | Application | Dependency injection, configuration, lifecycle, events, structured logging | `@Scheduled`, `@Async`, metrics, trace context, health checks | OTLP export |
 | Security | Password hashing with PBKDF2 | — | Authorization rules |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
@@ -528,6 +590,7 @@ A stable release requires every safety property to reach L3 or higher and the co
 | Redis cluster | No command runs twice, or on a node that does not have the key. The result reported to the caller is the truth, or says that it is unknown |
 | HTTP/1.1 connection | A leftover body is never parsed as the next request. Each request gets exactly one final response, unless the connection closes |
 | HTTP server | Every connection returns its permit exactly once, after its socket is closed. Nothing blocks forever, whatever the client does. Shutdown finishes, does not cut requests before the time is up, and leaves nothing behind |
+| Web session | A session that was ended does not come back, and a user who was logged out is not logged in again, whatever other requests of the client do at the same time |
 | HTTP client / Elasticsearch | Non-idempotent requests that may have been processed are never retried automatically |
 | Shutdown | After new work stops being accepted, dependencies stay open until in-flight work finishes or the deadline passes |
 
@@ -542,6 +605,7 @@ A stable release requires every safety property to reach L3 or higher and the co
 | [`specs/postgres/session.qnt`](specs/postgres/session.qnt) | L3 | `SessionState` |
 | [`specs/redis/session.qnt`](specs/redis/session.qnt) | L3 | `SessionState` |
 | [`specs/redis/cluster.qnt`](specs/redis/cluster.qnt) | L3, for 3 nodes and 5 redirects | `Redirects` |
+| [`specs/web/session.qnt`](specs/web/session.qnt) | L3, for 4 keys and 3 requests | `WebSession` and `MemorySessionRepository` |
 
 Every build replays 100 traces of each specification against the implementation, except for `server.qnt`: the server has no separate state machine to replay them against. That shutdown finishes and that closing connections return everything is checked with TLC, assuming that threads make progress. That waiting tasks are eventually served is not verified yet; the pool specification shows only that nobody waits while a connection is available. The cluster specification assumes that a slot begins to move at most once while a command is running; with more moves, the protocol of Redis itself allows a command to reach a node that has given the key away.
 

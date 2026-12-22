@@ -234,6 +234,84 @@ class WebApplicationTest {
         }
     }
 
+    /** Returns the session cookie set by the response, without its attributes. */
+    private static String sessionCookie(HttpResponse<?> response) {
+        var cookies = response.headers().allValues("Set-Cookie").stream()
+                .filter(cookie -> cookie.startsWith("SESSION=")).toList();
+        assertEquals(1, cookies.size(), cookies.toString());
+        return cookies.getFirst().split(";")[0];
+    }
+
+    private static HttpResponse<String> post(String path, String cookie) throws Exception {
+        return send("POST", path, null, "Cookie", cookie);
+    }
+
+    @Test
+    void keepsSessions() throws Exception {
+        assertEquals("none", get("/session").body());
+        assertTrue(get("/session").headers().allValues("Set-Cookie").stream().noneMatch(c -> c.startsWith("SESSION")));
+        var first = post("/session/visit", "other=1");
+        String cookie = sessionCookie(first);
+        assertTrue(first.headers().allValues("Set-Cookie").contains(cookie + "; Path=/; HttpOnly; SameSite=Lax"));
+        assertTrue(first.body().startsWith("1 "), first.body());
+        assertFalse(first.body().contains(cookie.substring("SESSION=".length())), "The ID is no secret");
+        var second = post("/session/visit", "a=b; " + cookie);
+        assertTrue(second.body().startsWith("2 "), second.body());
+        assertTrue(second.headers().allValues("Set-Cookie").stream().noneMatch(c -> c.startsWith("SESSION")));
+        assertEquals("anonymous", get("/session", "Cookie", cookie).body());
+
+        // A cookie chosen by the client is not adopted
+        assertNotEquals("SESSION=chosen", sessionCookie(post("/session/visit", "SESSION=chosen")));
+    }
+
+    @Test
+    void replacesTheSessionAtLoginAndEndsItAtLogout() throws Exception {
+        String before = sessionCookie(post("/session/visit", "a=b"));
+        String after = sessionCookie(post("/session/login", before));
+        assertNotEquals(before, after);
+        assertEquals("none", get("/session", "Cookie", before).body());
+        assertEquals("alice", get("/session", "Cookie", after).body());
+        assertTrue(post("/session/visit", after).body().startsWith("2 "), "Keeps the attributes");
+
+        var logout = post("/session/logout", after);
+        assertEquals("The session has ended", logout.body());
+        assertTrue(logout.headers().allValues("Set-Cookie")
+                .contains("SESSION=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"));
+        assertEquals("none", get("/session", "Cookie", after).body());
+
+        String restarted = sessionCookie(post("/session/restart", sessionCookie(post("/session/visit", "a=b"))));
+        assertTrue(post("/session/visit", restarted).body().startsWith("101 "));
+    }
+
+    @Test
+    void sendsTheSessionCookieEvenIfTheControllerFails() throws Exception {
+        var failed = post("/session/login?fail=true", sessionCookie(post("/session/visit", "a=b")));
+        assertEquals(500, failed.statusCode());
+        assertEquals("alice", get("/session", "Cookie", sessionCookie(failed)).body());
+        assertThrows(java.io.IOException.class, () -> post("/session/late", "a=b"), "Too late for the cookie");
+    }
+
+    @Test
+    void configuresSessions() throws Exception {
+        try (var configured = SummarApplication.run(WebApplication.class, "--server.port=0",
+                "--server.session.timeout=1s", "--server.session.max-sessions=1", "--server.session.cookie.name=__Host-s",
+                "--server.session.cookie.secure=true", "--server.session.cookie.same-site=strict",
+                "--server.session.cookie.max-age=7d")) {
+            var uri = URI.create("http://localhost:" + configured.getBean(WebServer.class).getPort() + "/session/visit");
+            var first = HttpRequest.newBuilder(uri).POST(HttpRequest.BodyPublishers.noBody());
+            var response = client.send(first.build(), HttpResponse.BodyHandlers.ofString());
+            String cookie = response.headers().allValues("Set-Cookie").stream()
+                    .filter(c -> c.startsWith("__Host-s=")).findFirst().orElseThrow();
+            assertTrue(cookie.endsWith("; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800"), cookie);
+            assertEquals(503, client.send(first.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            var again = client.send(first.copy().header("Cookie", cookie.split(";")[0]).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(again.headers().allValues("Set-Cookie").contains(cookie), "Lets the browser keep it longer");
+            Thread.sleep(1100);
+            assertEquals(200, client.send(first.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+        }
+    }
+
     @Test
     void clearsTheLogContextAfterEachRequest() throws Exception {
         assertEquals("{requestId=r-1}", get("/log-context", "X-Request-Id", "r-1").body());

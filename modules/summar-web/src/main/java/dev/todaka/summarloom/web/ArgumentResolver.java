@@ -45,6 +45,8 @@ interface ArgumentResolver {
             return RequestContext::request;
         } else if (raw == HttpServerResponse.class) {
             return RequestContext::response;
+        } else if (raw == HttpSession.class) {
+            return context -> HttpSession.getSession(context.request());
         } else if (raw == HttpHeaders.class) {
             return context -> context.request().getHeaders();
         } else if (raw == HttpMethod.class) {

@@ -206,6 +206,62 @@ public class WebApplication {
         }
     }
 
+    @RestController
+    @RequestMapping("/session")
+    static class SessionController {
+
+        record Login(User user, java.time.Instant time) {}
+
+        @GetMapping
+        String get(HttpServerRequest request) {
+            HttpSession session = HttpSession.getSession(request, false);
+            if (session == null) {
+                return "none";
+            }
+            Login login = session.getAttribute("login", Login.class);
+            return login == null ? "anonymous" : login.user().name();
+        }
+
+        @PostMapping("/visit")
+        String visit(HttpSession session) {
+            Integer visits = session.getAttribute("visits", Integer.class);
+            session.setAttribute("visits", visits == null ? 1 : visits + 1);
+            return session.getAttribute("visits", int.class) + " " + session.getId();
+        }
+
+        @PostMapping("/login")
+        void login(HttpSession session, @RequestParam(defaultValue = "false") boolean fail) {
+            session.changeSessionId();
+            session.setAttribute("login", new Login(new User(1, "alice"), java.time.Instant.EPOCH));
+            if (fail) {
+                throw new IllegalStateException("after the login");
+            }
+        }
+
+        @PostMapping("/logout")
+        String logout(HttpSession session) {
+            session.invalidate();
+            try {
+                session.setAttribute("login", "x");
+                return "still usable";
+            } catch (IllegalStateException e) {
+                return e.getMessage();
+            }
+        }
+
+        @PostMapping("/restart")
+        void restart(HttpSession session, HttpServerRequest request) {
+            session.invalidate();
+            HttpSession.getSession(request).setAttribute("visits", 100);
+        }
+
+        @PostMapping("/late")
+        void late(HttpServerRequest request, HttpServerResponse response) throws Exception {
+            response.getOutputStream().flush();
+            HttpSession.getSession(request);
+        }
+    }
+
     @Configuration
     static class WebConfig implements WebMvcConfigurer {
         @Override

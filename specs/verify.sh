@@ -20,7 +20,7 @@ start() {
     running="$running $!:$port:$spec"
 }
 
-for spec in http/server core/pool mysql/session postgres/session redis/session redis/cluster; do
+for spec in http/server core/pool mysql/session postgres/session redis/session redis/cluster web/session; do
     start "$spec" --inductive-invariant=inductive --invariant=safety
 done
 # What happens in the end can only be checked by TLC

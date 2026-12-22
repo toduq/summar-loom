@@ -15,7 +15,7 @@ import java.util.List;
 
 /** Starts a web server in every application that uses this module. */
 @Configuration(proxyBeanMethods = false)
-@Import(ServerProperties.class)
+@Import({ServerProperties.class, SessionProperties.class})
 public class WebAutoConfiguration implements AutoConfiguration {
 
     @Override
@@ -30,7 +30,14 @@ public class WebAutoConfiguration implements AutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean
+    SessionRepository sessionRepository(SessionProperties properties) {
+        return new MemorySessionRepository(properties.maxSessions(), System::nanoTime);
+    }
+
+    @Bean
     WebServer webServer(ServerProperties properties, ApplicationContext context, JsonMapper json,
+            SessionProperties sessionProperties, SessionRepository sessionRepository,
             ObjectProvider<Filter> filters, ObjectProvider<WebMvcConfigurer> configurers,
             @Value("${summar.lifecycle.timeout-per-shutdown-phase:30s}") Duration shutdownTimeout) {
         // Collects the controllers when the server starts, after all beans have been created
@@ -44,7 +51,8 @@ public class WebAutoConfiguration implements AutoConfiguration {
             boolean includeMessage = properties.error() != null
                     && properties.error().includeMessage() == ServerProperties.Error.IncludeMessage.ALWAYS;
             return new DispatcherHandler(new ControllerMappings(context, json, resolvers),
-                    filters.orderedStream().toList(), interceptors, json, includeMessage);
+                    filters.orderedStream().toList(), interceptors, json,
+                    new RequestSession.Settings(sessionRepository, sessionProperties, json), includeMessage);
         });
     }
 }

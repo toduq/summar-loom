@@ -29,3 +29,4 @@ generate mysql/session summar-mysql 40
 generate postgres/session summar-postgres 40
 generate redis/session summar-redis 40
 generate redis/cluster summar-redis 40
+generate web/session summar-web 40

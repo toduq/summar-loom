@@ -31,15 +31,17 @@ final class DispatcherHandler implements HttpHandler {
     private final InterceptorRegistry interceptors;
     private final ResponseWriter writer;
     private final JsonMapper json;
+    private final RequestSession.Settings sessions;
     private final boolean includeMessage;
     private final FilterChain chain;
 
     DispatcherHandler(ControllerMappings mappings, List<Filter> filters, InterceptorRegistry interceptors,
-            JsonMapper json, boolean includeMessage) {
+            JsonMapper json, RequestSession.Settings sessions, boolean includeMessage) {
         this.mappings = mappings;
         this.interceptors = interceptors;
         this.writer = new ResponseWriter(json);
         this.json = json;
+        this.sessions = sessions;
         this.includeMessage = includeMessage;
         FilterChain next = this::dispatch;
         for (Filter filter : filters.reversed()) {
@@ -51,6 +53,7 @@ final class DispatcherHandler implements HttpHandler {
 
     @Override
     public void handle(HttpServerRequest request, HttpServerResponse response) throws Exception {
+        new RequestSession(sessions, request, response);
         try {
             chain.doFilter(request, response);
         } catch (Exception e) {
@@ -168,6 +171,8 @@ final class DispatcherHandler implements HttpHandler {
         headers.remove("Content-Encoding");
         response.reset();
         response.getHeaders().putAll(headers);
+        // The session exists, even if the controller that created it has failed
+        RequestSession.of(request).writeCookie();
     }
 
     private static HttpHeaders copy(HttpHeaders headers) {
