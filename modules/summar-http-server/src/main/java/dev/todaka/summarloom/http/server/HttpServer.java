@@ -137,9 +137,11 @@ public final class HttpServer implements AutoCloseable {
         } catch (IOException e) {
             LOG.log(System.Logger.Level.WARNING, "Cannot close the server socket", e);
         }
-        connections.forEach(ServerConnection::drain);
         boolean finished = false;
         try {
+            // The operating system accepts connections until the blocked call to accept() has returned
+            acceptor.join();
+            connections.forEach(ServerConnection::drain);
             // Every connection holds a permit until it has ended
             finished = permits.tryAcquire(config.maxConnections, timeout.toNanos(), TimeUnit.NANOSECONDS);
             if (finished) {
