@@ -118,10 +118,7 @@ public class WebApplication {
 
         @GetMapping("/log-context")
         String logContext() {
-            String result = MDC.get("requestId") + " " + MDC.get("traceId") + " "
-                    + (MDC.get("requestStartTime") != null) + " " + MDC.get("leaked");
-            MDC.put("leaked", "to the next request");
-            return result;
+            return MDC.getCopyOfContextMap().toString();
         }
 
         @GetMapping("/fail-late")
@@ -181,6 +178,14 @@ public class WebApplication {
                     return true;
                 }
             }).addPathPatterns("/users/**").excludePathPatterns("/users/me");
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServerRequest request, HttpServerResponse response, HandlerMethod handler) {
+                    // Not removed, because the server does that
+                    MDC.put("requestId", request.getHeader("X-Request-Id"));
+                    return true;
+                }
+            }).addPathPatterns("/**");
         }
     }
 }

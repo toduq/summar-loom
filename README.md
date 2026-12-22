@@ -111,7 +111,7 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Controllers | `@RestController`, `@RequestMapping` and its shortcuts, `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@CookieValue`, `@RequestBody`, `@ModelAttribute`, `ResponseEntity`, `StreamingResponseBody` |
 | Errors | `@ExceptionHandler`, `@RestControllerAdvice`, `@ResponseStatus`, `ResponseStatusException`, the JSON error format of Spring Boot |
 | Validation | `@Valid` with `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size`, `@Min`, `@Max`, `@Positive`, `@PositiveOrZero`, `@Email`, `@Pattern`, also directly on parameters |
-| Logging | `Logger` with levels, lazy messages, and attributes; `MDC`; text or JSON output; request and trace IDs |
+| Logging | `Logger` with levels, lazy messages, and attributes; `MDC`; text or JSON output |
 | Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer`, `MethodInterceptor` for beans |
 | SQL | `JdbcClient`, `JdbcTemplate`, `RowMapper`, mapping to records and JavaBeans, streaming, a connection pool, exceptions by cause such as `DuplicateKeyException` |
 | Transactions | `@Transactional` with propagation, isolation, timeout, and rollback rules; `TransactionTemplate` |
@@ -140,13 +140,20 @@ try (var _ = MDC.putCloseable("orderId", id)) {
 }
 ```
 
-During a web request, it contains:
+Nothing is added automatically. To identify web requests, set the attributes in a `HandlerInterceptor`:
 
-- `requestId`: the header `X-Request-Id`, or a random UUID if it is missing or malformed
-- `requestStartTime`: when processing began
-- `traceId`: from the header `traceparent` of W3C Trace Context, if there is one
+```java
+public class RequestIdInterceptor implements HandlerInterceptor {
+    @Override
+    public boolean preHandle(HttpServerRequest request, HttpServerResponse response, HandlerMethod handler) {
+        MDC.put("requestId", UUID.randomUUID().toString());
+        MDC.put("requestStartTime", Instant.now().toString());
+        return true;
+    }
+}
+```
 
-The server clears the MDC after each request. New threads start with an empty one; pass it on with `MDC.getCopyOfContextMap()` and `MDC.setContextMap()`.
+There is no need to remove them: the server clears the MDC after each request, once failures have been logged. New threads start with an empty one; pass it on with `MDC.getCopyOfContextMap()` and `MDC.setContextMap()`.
 
 The output is text for people by default. For log collectors, choose JSON with one object per line, in which the attributes are separate members:
 
@@ -425,7 +432,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | HTTP server | HTTP/1.1, TLS, keep-alive, streaming, graceful shutdown | Multipart, SSE | HTTP/2, WebSocket |
 | JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
 | Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
-| Application | Dependency injection, configuration, lifecycle, events, structured logging, trace IDs in the log | `@Scheduled`, `@Async`, metrics, propagation of the trace context, health checks | OTLP export |
+| Application | Dependency injection, configuration, lifecycle, events, structured logging | `@Scheduled`, `@Async`, metrics, trace context, health checks | OTLP export |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
 | PostgreSQL | Protocol 3.0, TLS, SCRAM-SHA-256 with channel binding, prepared statements, arrays, streaming, cancellation on timeout | — | `COPY`, `LISTEN/NOTIFY`, pipelining |
 | SQL | Connection pool, templates, transactions | Migrations, savepoints | — |

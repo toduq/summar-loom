@@ -202,14 +202,10 @@ class WebApplicationTest {
     }
 
     @Test
-    void identifiesRequestsInTheLog() throws Exception {
-        String trace = "4bf92f3577b34da6a3ce929d0e0e4736";
-        assertEquals("r-1 " + trace + " true null", get("/log-context", "X-Request-Id", "r-1",
-                "traceparent", "00-" + trace + "-00f067aa0ba902b7-01").body());
-        // On the same connection. Neither the values of the last request nor the invalid ones are used
-        String second = get("/log-context", "X-Request-Id", "a b", "traceparent",
-                "00-" + "0".repeat(32) + "-00f067aa0ba902b7-01").body();
-        assertTrue(second.matches("[0-9a-f-]{36} null true null"), second);
+    void clearsTheLogContextAfterEachRequest() throws Exception {
+        assertEquals("{requestId=r-1}", get("/log-context", "X-Request-Id", "r-1").body());
+        // Without a value of its own, on the same connection
+        assertEquals("{}", get("/log-context").body());
     }
 
     @Test
@@ -224,7 +220,7 @@ class WebApplicationTest {
             System.setOut(original);
         }
         String log = output.toString(StandardCharsets.UTF_8);
-        assertTrue(log.contains("Request GET /fail/other failed requestId=failing requestStartTime="), log);
-        assertTrue(log.contains("Request handler failed requestId=late requestStartTime="), log);
+        assertTrue(log.contains("Request GET /fail/other failed requestId=failing\n"), log);
+        assertTrue(log.contains("Request handler failed requestId=late\n"), log);
     }
 }
