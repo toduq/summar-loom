@@ -6,7 +6,7 @@ import dev.todaka.summarloom.web.ResponseStatusException;
 import java.util.List;
 import java.util.TreeMap;
 
-/** Keeps the items in memory, because the database drivers do not exist yet. */
+/** Keeps the items in memory, so that the example runs without a database. */
 @Service
 public class TodoService {
 

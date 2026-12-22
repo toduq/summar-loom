@@ -33,6 +33,43 @@ jobs:
           cache: gradle
       - run: ./gradlew build --console=plain
 
+  mysql:
+    name: MySQL ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "8.4"
+            # Disabled by default, but still used by older accounts
+            options: --mysql-native-password=ON
+          - version: "9.7"
+            options: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+      - name: Start MySQL
+        run: |
+          docker run --detach --name mysql --publish 127.0.0.1:3306:3306 \
+            --env MYSQL_ALLOW_EMPTY_PASSWORD=yes --env MYSQL_DATABASE=test \
+            mysql:${{ matrix.version }} ${{ matrix.options }}
+          for i in $(seq 60); do
+            docker exec mysql mysql --protocol=tcp --execute="CREATE USER test IDENTIFIED BY 'secret'; GRANT ALL ON *.* TO test" && break
+            sleep 1
+          done
+          docker cp mysql:/var/lib/mysql/ca.pem "$RUNNER_TEMP/ca.pem"
+      - run: ./gradlew :summar-mysql:check --console=plain
+        env:
+          SUMMAR_MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/test
+          SUMMAR_MYSQL_TEST_CA: ${{ runner.temp }}/ca.pem
+
   specs:
     name: Verify specifications
     runs-on: ubuntu-24.04

@@ -1,5 +1,6 @@
 package dev.todaka.summarloom.context;
 
+import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.TypeKind;
@@ -69,22 +70,32 @@ final class ConfigurationProxy {
             builder.withSuperclass(superclass);
             builder.withFlags(ClassFile.ACC_SUPER | ClassFile.ACC_SYNTHETIC);
             builder.withField(HOOK, FUNCTION, ClassFile.ACC_PRIVATE | ClassFile.ACC_SYNTHETIC);
-            for (Constructor<?> constructor : type.getDeclaredConstructors()) {
-                if (Modifier.isPrivate(constructor.getModifiers())) {
-                    continue;
-                }
-                MethodTypeDesc signature = signature(ConstantDescs.CD_void, constructor);
-                builder.withMethodBody(ConstantDescs.INIT_NAME, signature, 0, code -> {
-                    loadThisAndParameters(code, constructor);
-                    code.invokespecial(superclass, ConstantDescs.INIT_NAME, signature).return_();
-                });
-            }
+            addConstructors(builder, type);
             for (Method method : Annotations.methods(type)) {
                 if (isOverridden(method)) {
                     override(builder, name, superclass, method);
                 }
             }
         });
+        return define(type, classFile);
+    }
+
+    /** Adds a constructor for each one of the superclass that a class in the same package can call. */
+    static void addConstructors(ClassBuilder builder, Class<?> type) {
+        for (Constructor<?> constructor : type.getDeclaredConstructors()) {
+            if (Modifier.isPrivate(constructor.getModifiers())) {
+                continue;
+            }
+            MethodTypeDesc signature = signature(ConstantDescs.CD_void, constructor);
+            builder.withMethodBody(ConstantDescs.INIT_NAME, signature, 0, code -> {
+                loadThisAndParameters(code, constructor);
+                code.invokespecial(desc(type), ConstantDescs.INIT_NAME, signature).return_();
+            });
+        }
+    }
+
+    /** Defines a class in the same package as the type. */
+    static Class<?> define(Class<?> type, byte[] classFile) {
         try {
             ConfigurationProxy.class.getModule().addReads(type.getModule());
             return MethodHandles.privateLookupIn(type, MethodHandles.lookup()).defineClass(classFile);
@@ -94,7 +105,7 @@ final class ConfigurationProxy {
         }
     }
 
-    private static void override(java.lang.classfile.ClassBuilder builder, ClassDesc proxy, ClassDesc superclass,
+    private static void override(ClassBuilder builder, ClassDesc proxy, ClassDesc superclass,
             Method method) {
         int modifiers = method.getModifiers();
         if (Modifier.isPrivate(modifiers) || Modifier.isFinal(modifiers)) {
@@ -118,7 +129,7 @@ final class ConfigurationProxy {
         });
     }
 
-    private static void loadThisAndParameters(CodeBuilder code, Executable executable) {
+    static void loadThisAndParameters(CodeBuilder code, Executable executable) {
         code.aload(0);
         Class<?>[] types = executable.getParameterTypes();
         for (int i = 0; i < types.length; i++) {
@@ -126,12 +137,12 @@ final class ConfigurationProxy {
         }
     }
 
-    private static MethodTypeDesc signature(ClassDesc returnType, Executable executable) {
+    static MethodTypeDesc signature(ClassDesc returnType, Executable executable) {
         return MethodTypeDesc.of(returnType,
                 Arrays.stream(executable.getParameterTypes()).map(ConfigurationProxy::desc).toArray(ClassDesc[]::new));
     }
 
-    private static ClassDesc desc(Class<?> type) {
+    static ClassDesc desc(Class<?> type) {
         return ClassDesc.ofDescriptor(type.descriptorString());
     }
 }

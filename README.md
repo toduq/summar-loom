@@ -7,7 +7,7 @@
 Summar Loom offers the annotations, dependency injection, and configuration that Spring Boot developers know, on top of its own implementation: an HTTP server, a JSON library, an HTTP client, and drivers for PostgreSQL, MySQL, Redis, and Elasticsearch, with zero external runtime dependencies. Concurrency and protocol state transitions are specified in [Quint](https://github.com/quint-co/quint), and the implementation is checked against those verified specifications.
 
 > [!IMPORTANT]
-> **This project is at an early stage and not ready for production.** Web applications with JSON APIs already work; the database drivers and the HTTP client do not exist yet. This README doubles as the design document, and marks what is still planned. Nothing has been published to Maven Central so far.
+> **This project is at an early stage and not ready for production.** Web applications with JSON APIs and MySQL already work; the other database drivers and the HTTP client do not exist yet. This README doubles as the design document, and marks what is still planned. Nothing has been published to Maven Central so far.
 
 ## Quick start
 
@@ -111,9 +111,47 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Controllers | `@RestController`, `@RequestMapping` and its shortcuts, `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@CookieValue`, `@RequestBody`, `@ModelAttribute`, `ResponseEntity`, `StreamingResponseBody` |
 | Errors | `@ExceptionHandler`, `@RestControllerAdvice`, `@ResponseStatus`, `ResponseStatusException`, the JSON error format of Spring Boot |
 | Validation | `@Valid` with `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size`, `@Min`, `@Max`, `@Positive`, `@PositiveOrZero`, `@Email`, `@Pattern`, also directly on parameters |
-| Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer` |
+| Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer`, `MethodInterceptor` for beans |
+| SQL | `JdbcClient`, `JdbcTemplate`, `RowMapper`, mapping to records and JavaBeans, streaming, a connection pool, exceptions by cause such as `DuplicateKeyException` |
+| Transactions | `@Transactional` with propagation, isolation, timeout, and rollback rules; `TransactionTemplate` |
 
-Data access will follow the same model, with `@Transactional` and a template for SQL (planned).
+### Using MySQL
+
+Add the module `summar-mysql` and configure the database:
+
+```yaml
+summar:
+  datasource:
+    url: jdbc:mysql://localhost:3306/shop
+    username: shop
+    password: ${DB_PASSWORD}
+```
+
+```java
+@Repository
+public class TodoRepository {
+
+    private final JdbcClient jdbcClient;
+
+    public TodoRepository(JdbcClient jdbcClient) {
+        this.jdbcClient = jdbcClient;
+    }
+
+    public Optional<Todo> find(long id) {
+        return jdbcClient.sql("SELECT * FROM todo WHERE id = :id").param("id", id).query(Todo.class).optional();
+    }
+
+    @Transactional
+    public void complete(List<Long> ids) {
+        jdbcClient.sql("UPDATE todo SET done = TRUE WHERE id IN (:ids)").param("ids", ids).update();
+        jdbcClient.sql("INSERT INTO audit (message) VALUES (:message)").param("message", "completed " + ids).update();
+    }
+}
+```
+
+`JdbcClient` and `JdbcTemplate` keep their familiar names, and URLs start with `jdbc:mysql:` as usual, but nothing uses JDBC. The driver supports MySQL 8.4 and 9.7, the current LTS releases.
+
+By default, the driver encrypts connections and verifies the certificate and name of the server; servers on the same machine are exempt from the verification. For a private authority, add `?trustCertificateKeyStoreType=PEM&trustCertificateKeyStoreUrl=/path/to/ca.pem` to the URL. `sslMode` accepts the same values as in Connector/J. Unknown URL parameters are errors.
 
 ### Settings
 
@@ -131,6 +169,11 @@ Data access will follow the same model, with `@Transactional` and a template for
 | `server.ssl.key-store`, `server.ssl.key-store-password` | — | Enable HTTPS |
 | `server.error.include-message` | `never` | `always` adds exception messages to error responses |
 | `summar.profiles.active` | — | Active profiles |
+| `summar.datasource.url`, `.username`, `.password` | — | The database |
+| `summar.datasource.pool.maximum-pool-size` | `10` | Open connections at once |
+| `summar.datasource.pool.connection-timeout` | `30s` | How long to wait for a connection |
+| `summar.datasource.pool.idle-timeout`, `.max-lifetime` | `10m`, `30m` | When to close connections |
+| `summar.jdbc.template.query-timeout` | — | Time limit for each statement |
 
 ### Differences from Spring Boot
 
@@ -143,7 +186,11 @@ These simplifications are deliberate:
 - A returned `String` is sent as `text/plain` unless `produces` says otherwise, whatever the client accepts.
 - JSON numbers with a fraction are not silently truncated to integers.
 - There is no view rendering, so `@Controller` methods need `@ResponseBody` or `ResponseEntity`.
-- There are no AOP proxies yet, so `@Transactional`, `@Async`, and `@Scheduled` do not exist.
+- `@Transactional` also applies when a method is called by another one of the same object. If it cannot take effect, for example on a private method or a bean created by a `@Bean` method, the application does not start.
+- `Propagation.NESTED`, `@Async`, and `@Scheduled` do not exist yet.
+- Database sessions use UTC. A `LocalDateTime` for a `TIMESTAMP` column is therefore in UTC, whatever the time zone of the machine.
+- Values from the database are never truncated or rounded to fit a type. If the MySQL server sends nothing for five minutes, the statement is stopped (`socketTimeout` in the URL, in milliseconds).
+- After a deadlock, MySQL has rolled back the transaction. Continuing it is an error, instead of committing only the remaining statements.
 
 ## Project structure
 
@@ -167,9 +214,9 @@ summar-loom/
 │   ├── summar-context/              # Dependency injection, configuration, application startup
 │   ├── summar-web/                  # Controllers, validation, web server auto-configuration
 │   ├── summar-http-client/        ○ # HTTP client
-│   ├── summar-sql/                ○ # Row mapping, transactions, migrations
+│   ├── summar-sql/                  # Connection pool, templates, transactions
 │   ├── summar-postgres/           ○ # PostgreSQL driver
-│   ├── summar-mysql/              ○ # MySQL driver
+│   ├── summar-mysql/                # MySQL driver
 │   ├── summar-redis/              ○ # Redis driver
 │   ├── summar-elasticsearch/      ○ # Elasticsearch client
 │   ├── summar-actuator/           ○ # Health checks, metrics
@@ -177,6 +224,8 @@ summar-loom/
 │   └── summar-bom/                ○ # Aligns the versions of all modules
 ├── specs/                           # Quint specifications, grouped by area
 │   ├── http/http1.qnt
+│   ├── sql/pool.qnt
+│   ├── mysql/session.qnt
 │   ├── verify.sh                    # Verifies all specifications
 │   └── generate-traces.sh           # Regenerates the traces for the conformance tests
 ├── verification/                  ○ # Fuzzing, tests against real servers, benchmarks
@@ -215,7 +264,7 @@ graph TD
   context --> core
 
   classDef planned stroke-dasharray: 5 5
-  class client,es,pg,sql,my,redis planned
+  class client,es,pg,redis planned
 ```
 
 These boundaries must hold:
@@ -235,7 +284,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 - Only plugins bundled with Gradle are allowed, such as `java-library`, `java-platform`, `maven-publish`, and `signing`. The Groovy DSL is chosen because the `kotlin-dsl` plugin has to be downloaded separately.
 - The Gradle distribution is pinned by checksum in the wrapper configuration, and test libraries are pinned through dependency verification.
 - Artifacts will be published in Maven format, so both Maven and Gradle projects can use them.
-- `./gradlew build` compiles everything, runs all tests, and checks the dependencies. It requires JDK 25.
+- `./gradlew build` compiles everything, runs all tests, and checks the dependencies. It requires JDK 25. The tests that need a MySQL server are skipped unless `SUMMAR_MYSQL_TEST_URL` is set; see `MySqlIntegrationTest`. CI runs them for every supported version.
 
 ## Scope
 
@@ -246,10 +295,11 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | HTTP server | HTTP/1.1, TLS, keep-alive, streaming, graceful shutdown | Multipart, SSE | HTTP/2, WebSocket |
 | JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
 | Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
-| Application | Dependency injection, configuration, lifecycle, events | `@Transactional`, `@Scheduled`, `@Async`, structured logging, metrics, trace context, health checks | OTLP export |
+| Application | Dependency injection, configuration, lifecycle, events | `@Scheduled`, `@Async`, structured logging, metrics, trace context, health checks | OTLP export |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
 | PostgreSQL | — | Protocol 3.0, TLS, SCRAM-SHA-256, extended queries, prepared statements, cursors, cancellation | `COPY`, `LISTEN/NOTIFY`, pipelining |
-| MySQL | — | Protocol 4.1, TLS, `caching_sha2_password`, prepared statements, streaming | Multiple result sets |
+| SQL | Connection pool, templates, transactions | Migrations, savepoints | — |
+| MySQL | Protocol 4.1, TLS, `caching_sha2_password`, prepared statements, streaming, stopping statements on timeout | — | Multiple result sets, compression |
 | Redis | — | RESP2 / RESP3, TLS, ACL authentication, pipelining, `MULTI`, Lua, Pub/Sub | Cluster, Sentinel, Streams |
 | Elasticsearch | — | Document CRUD, search, bulk, PIT, API key authentication, multiple nodes | Typed Query DSL |
 
@@ -261,7 +311,9 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | Spring MVC + Hibernate Validator | `summar-web` |
 | Tomcat | `summar-http-server` |
 | Jackson | `summar-json` |
-| JdbcTemplate + HikariCP + JDBC driver | `summar-postgres` / `summar-mysql`, pool included (planned) |
+| JdbcTemplate / JdbcClient + HikariCP | `summar-sql` |
+| Connector/J | `summar-mysql` |
+| PostgreSQL JDBC driver | `summar-postgres` (planned) |
 | Spring Data Redis / Elasticsearch | `summar-redis` / `summar-elasticsearch` (planned) |
 | RestClient | `summar-http-client` (planned) |
 | Flyway / Liquibase | Migrations in `summar-sql` (planned) |
@@ -312,7 +364,11 @@ A stable release requires every safety property to reach L3 or higher and the co
 
 | Specification | Level | Implementation |
 |---|---|---|
-| [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState`, checked by replaying 100 traces on every build |
+| [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState` |
+| [`specs/sql/pool.qnt`](specs/sql/pool.qnt) | L3, for 2 connections and 4 tasks | `PoolState` |
+| [`specs/mysql/session.qnt`](specs/mysql/session.qnt) | L3 | `SessionState` |
+
+Every build replays 100 traces of each specification against the implementation. That waiting tasks are eventually served is not verified yet; the pool specification shows only that nobody waits while a connection is available.
 
 The other specifications are written together with their modules. CI verifies the specifications and checks that the traces are up to date. To do the same locally after changing a specification, run this with Node.js and Java installed:
 
@@ -323,7 +379,7 @@ The other specifications are written together with their modules. CI verifies th
 
 ### Example specification
 
-A simplified connection pool, as the database drivers will need it:
+A simplified version of the connection pool:
 
 ```quint
 module pool {
@@ -428,11 +484,11 @@ The order reflects dependencies and risk. We first build a complete slice throug
 
 | Milestone | Contents | Done when |
 |---|---|---|
-| M0 Foundation | Build, CI, dependency checks, trace replay (done); connection pool specification and implementation | CI runs the full path from specification to implementation |
+| M0 Foundation | Build, CI, dependency checks, trace replay, connection pool specification and implementation (done) | CI runs the full path from specification to implementation |
 | M1 Minimal web | core, json, HTTP/1.1 server, context, web (done) | A sample JSON API runs and shuts down safely |
-| M2 PostgreSQL | sql, postgres, `@Transactional`, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
+| M2 PostgreSQL | sql and `@Transactional` (done), postgres, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
 | M3 HTTP client | http-client, elasticsearch | Retry and node failure tests pass |
-| M4 More data stores | redis, mysql | Integration tests pass for all supported versions |
+| M4 More data stores | mysql (done), redis | Integration tests pass for all supported versions |
 | M5 Stabilization | Remaining web features, security review, performance, API cleanup, documentation | The verification requirements for a stable release are met |
 | Later | HTTP/2, WebSocket, OIDC, Redis Cluster, and more | — |
 

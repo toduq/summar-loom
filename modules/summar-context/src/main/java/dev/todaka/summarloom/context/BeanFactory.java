@@ -53,6 +53,8 @@ final class BeanFactory {
     /** Guards the creation of beans, including the two fields below. */
     private final ReentrantLock lock = new ReentrantLock();
     private final LinkedHashSet<String> inCreation = new LinkedHashSet<>();
+    /** Empty while the interceptors themselves are created. */
+    private List<MethodInterceptor> interceptors = List.of();
     /** The bean whose {@link Bean} method is about to be called by the container. */
     private String invokedMethod;
 
@@ -62,6 +64,13 @@ final class BeanFactory {
     }
 
     void createSingletons() {
+        List<BeanDefinition> definitions = registry.find(MethodInterceptor.class, null);
+        if (!definitions.isEmpty()) {
+            var found = definitions.stream().map(definition -> (MethodInterceptor) get(definition)).toList();
+            singletons.forEach((name, bean) -> checkNotIntercepted(registry.get(name), bean, found,
+                    "is needed by the interceptor itself"));
+            interceptors = found;
+        }
         for (BeanDefinition definition : List.copyOf(registry.all())) {
             if (!definition.lazy && !definition.prototype) {
                 get(definition);
@@ -128,6 +137,9 @@ final class BeanFactory {
         }
         try {
             Object bean = instantiate(definition);
+            if (definition.method != null) {
+                checkNotIntercepted(definition, bean, interceptors, "is created by a @Bean method");
+            }
             var properties = definition.source.getAnnotation(ConfigurationProperties.class);
             if (properties != null && definition.method != null) {
                 environment.binder().bindInto(properties.value(), bean);
@@ -163,11 +175,32 @@ final class BeanFactory {
         Constructor<?> constructor = definition.constructor();
         Object[] arguments = arguments(constructor);
         if (ConfigurationProxy.isNeeded(type)) {
+            if (!InterceptingProxy.interceptedMethods(type, interceptors).isEmpty()) {
+                throw new BeansException("The methods of @Configuration class " + type.getName()
+                        + " cannot be intercepted");
+            }
             return ConfigurationProxy.create(constructor, arguments,
                     methodName -> beanForMethodCall(definition.name, methodName));
         }
+        var intercepted = InterceptingProxy.interceptedMethods(type, interceptors);
+        if (!intercepted.isEmpty()) {
+            return InterceptingProxy.create(constructor, arguments, intercepted);
+        }
         constructor.setAccessible(true);
         return constructor.newInstance(arguments);
+    }
+
+    /** Fails instead of silently ignoring annotations such as those for transactions. */
+    private static void checkNotIntercepted(BeanDefinition definition, Object bean,
+            List<MethodInterceptor> interceptors, String reason) {
+        if (bean.getClass().getClassLoader() == null || interceptors.isEmpty()) {
+            return;
+        }
+        var methods = InterceptingProxy.interceptedMethods(bean.getClass(), interceptors);
+        if (!methods.isEmpty()) {
+            throw new BeansException(methods.keySet().iterator().next() + " cannot be intercepted, because bean "
+                    + definition + " " + reason);
+        }
     }
 
     private Object callBeanMethod(BeanDefinition definition) throws ReflectiveOperationException {

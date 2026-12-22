@@ -36,6 +36,11 @@ public final class ByteReader {
         this.buffer = new byte[bufferSize];
     }
 
+    /** Tells whether bytes were received that nobody has read yet. */
+    public boolean hasBuffered() {
+        return position < limit;
+    }
+
     /** Blocks until at least one byte is available. Returns false at the end of the stream. */
     public boolean awaitData() throws IOException {
         if (position < limit) {

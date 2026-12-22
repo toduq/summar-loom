@@ -58,6 +58,35 @@ public final class SocketConnection implements AutoCloseable {
         }
     }
 
+    /**
+     * Performs a TLS handshake as the client. Fails if the server has sent unencrypted data that was
+     * not read yet, because an attacker could have inserted it.
+     *
+     * @param host the name of the server
+     * @param verifyHost whether the certificate must be valid for the host
+     */
+    public void startClientTls(SSLSocketFactory factory, String host, boolean verifyHost, Duration timeout)
+            throws IOException {
+        if (reader.hasBuffered()) {
+            throw new IOException("Unexpected data before the TLS handshake");
+        }
+        abortDeadline = Deadline.after(timeout);
+        try {
+            var tls = (SSLSocket) factory.createSocket(raw, host, raw.getPort(), true);
+            tls.setUseClientMode(true);
+            if (verifyHost) {
+                var parameters = tls.getSSLParameters();
+                parameters.setEndpointIdentificationAlgorithm("HTTPS");
+                tls.setSSLParameters(parameters);
+            }
+            tls.setSoTimeout(toMillis(timeout));
+            tls.startHandshake();
+            use(tls);
+        } finally {
+            abortDeadline = null;
+        }
+    }
+
     public ByteReader reader() {
         return reader;
     }
