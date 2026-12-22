@@ -1,4 +1,4 @@
-package dev.todaka.summarloom.mysql;
+package dev.todaka.summarloom.core;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,30 +16,54 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
 
-/** Creates the settings for TLS according to the {@link SslMode}. */
-final class TlsContexts {
+/** Settings with which clients verify servers. */
+public final class ClientTls {
 
-    private TlsContexts() {}
+    /**
+     * Where the certificates of trusted authorities are.
+     *
+     * @param location a path or a URL that starts with {@code file:}
+     * @param type the type of the key store, or PEM
+     * @param password the password of the key store, or null
+     */
+    public record Trust(String location, String type, String password) {
+        @Override
+        public String toString() {
+            return location;
+        }
+    }
 
-    static SSLContext create(SslMode mode, MySqlOptions.Trust trust) throws IOException {
+    private ClientTls() {}
+
+    /** Accepts certificates issued by the authorities, or by those that the JDK knows if trust is null. */
+    public static SSLContext verifying(Trust trust) throws IOException {
         try {
             var context = SSLContext.getInstance("TLS");
-            if (mode == SslMode.PREFERRED || mode == SslMode.REQUIRED) {
-                context.init(null, new TrustManager[] {new TrustAll()}, null);
-            } else if (trust == null) {
-                context.init(null, null, null);
-            } else {
+            TrustManager[] managers = null;
+            if (trust != null) {
                 var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
                 factory.init(load(trust));
-                context.init(null, factory.getTrustManagers(), null);
+                managers = factory.getTrustManagers();
             }
+            context.init(null, managers, null);
             return context;
         } catch (GeneralSecurityException e) {
             throw new IOException("Cannot set up TLS: " + e.getMessage(), e);
         }
     }
 
-    private static KeyStore load(MySqlOptions.Trust trust) throws IOException, GeneralSecurityException {
+    /** Accepts every certificate, which protects against eavesdropping but not against active attackers. */
+    public static SSLContext trustingEveryone() throws IOException {
+        try {
+            var context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[] {new TrustAll()}, null);
+            return context;
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Cannot set up TLS: " + e.getMessage(), e);
+        }
+    }
+
+    private static KeyStore load(Trust trust) throws IOException, GeneralSecurityException {
         String location = trust.location();
         Path path = Path.of(location.startsWith("file:") ? URI.create(location).getPath() : location);
         try (InputStream in = Files.newInputStream(path)) {
@@ -61,7 +85,6 @@ final class TlsContexts {
         }
     }
 
-    /** For the modes that encrypt without verifying the server. */
     private static final class TrustAll extends X509ExtendedTrustManager {
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String type, Socket socket) {}

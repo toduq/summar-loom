@@ -1,4 +1,4 @@
-package dev.todaka.summarloom.sql;
+package dev.todaka.summarloom.core;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.function.Predicate;
 
 /**
- * The transitions of a connection pool, without any I/O or locks. Implements specs/sql/pool.qnt.
+ * The transitions of a connection pool, without any I/O or locks. Implements specs/core/pool.qnt.
  *
  * <p>Claims that find neither an idle connection nor a free slot are served in order. Methods that
  * return a claim have changed it from {@link Status#WAITING}, so its owner must be woken up.

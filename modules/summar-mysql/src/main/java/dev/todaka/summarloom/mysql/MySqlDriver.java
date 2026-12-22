@@ -4,6 +4,7 @@ import dev.todaka.summarloom.core.Deadline;
 import dev.todaka.summarloom.sql.Connection;
 import dev.todaka.summarloom.sql.ConnectionFactory;
 import dev.todaka.summarloom.sql.Driver;
+import dev.todaka.summarloom.sql.SqlSyntax;
 
 /** Connects to MySQL with URLs such as {@code jdbc:mysql://localhost:3306/test}. */
 public final class MySqlDriver implements Driver {
@@ -23,8 +24,8 @@ public final class MySqlDriver implements Driver {
             }
 
             @Override
-            public boolean hasBackslashEscapes() {
-                return true;
+            public SqlSyntax syntax() {
+                return SqlSyntax.MYSQL;
             }
         };
     }

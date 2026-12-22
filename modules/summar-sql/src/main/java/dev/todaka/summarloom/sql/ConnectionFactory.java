@@ -12,6 +12,5 @@ public interface ConnectionFactory {
      */
     Connection connect(Deadline deadline);
 
-    /** Whether a backslash escapes the next character in a string literal. */
-    boolean hasBackslashEscapes();
+    SqlSyntax syntax();
 }

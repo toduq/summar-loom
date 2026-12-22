@@ -70,6 +70,42 @@ jobs:
           SUMMAR_MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/test
           SUMMAR_MYSQL_TEST_CA: ${{ runner.temp }}/ca.pem
 
+  postgres:
+    name: PostgreSQL ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest supported version
+        version: ["15", "19"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+      - name: Start PostgreSQL
+        run: |
+          modules/summar-postgres/src/test/docker/certificates.sh "$RUNNER_TEMP/tls"
+          cp modules/summar-postgres/src/test/docker/pg_hba.conf "$RUNNER_TEMP/tls"
+          # The user of the server in the container
+          sudo chown 999 "$RUNNER_TEMP/tls/server.key"
+          docker run --detach --name postgres --publish 127.0.0.1:5432:5432 --volume "$RUNNER_TEMP/tls:/tls:ro" \
+            --env POSTGRES_USER=test --env POSTGRES_PASSWORD=secret postgres:${{ matrix.version }} \
+            -c ssl=on -c ssl_cert_file=/tls/server.pem -c ssl_key_file=/tls/server.key -c hba_file=/tls/pg_hba.conf
+          for i in $(seq 60); do
+            docker exec postgres pg_isready --host=127.0.0.1 --username=test && break
+            sleep 1
+          done
+      - run: ./gradlew :summar-postgres:check --console=plain
+        env:
+          SUMMAR_POSTGRES_TEST_URL: jdbc:postgresql://127.0.0.1:5432/test
+          SUMMAR_POSTGRES_TEST_CA: ${{ runner.temp }}/tls/ca.pem
+
   specs:
     name: Verify specifications
     runs-on: ubuntu-24.04

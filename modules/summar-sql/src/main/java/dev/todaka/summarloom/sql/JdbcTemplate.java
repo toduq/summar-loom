@@ -42,18 +42,24 @@ public final class JdbcTemplate {
 
     /** Returns the number of affected rows. */
     public int update(String sql, Object... parameters) {
-        return Math.toIntExact(updateForResult(sql, parameters(parameters)).updateCount());
+        return update(sql, parameters(parameters));
     }
 
-    /** Runs an insert and stores the generated key in the holder. */
+    /** Runs an insert and stores the generated keys in the holder. */
     public int update(String sql, KeyHolder keyHolder, Object... parameters) {
-        UpdateResult result = updateForResult(sql, parameters(parameters));
-        keyHolder.setKey(result.generatedKey());
-        return Math.toIntExact(result.updateCount());
+        return update(sql, parameters(parameters), keyHolder, List.of());
     }
 
-    UpdateResult updateForResult(String sql, List<?> parameters) {
-        return withConnection((connection, timeout) -> connection.update(sql, parameters, timeout));
+    int update(String sql, List<?> parameters) {
+        return Math.toIntExact(withConnection((connection, timeout) ->
+                connection.update(sql, parameters, timeout)).updateCount());
+    }
+
+    int update(String sql, List<?> parameters, KeyHolder keyHolder, List<String> keyColumns) {
+        UpdateResult result = withConnection((connection, timeout) ->
+                connection.updateReturningKeys(sql, parameters, keyColumns, timeout));
+        keyHolder.setKeys(result.generatedKeys());
+        return Math.toIntExact(result.updateCount());
     }
 
     /**

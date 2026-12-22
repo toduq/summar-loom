@@ -1,9 +1,9 @@
-package dev.todaka.summarloom.sql;
+package dev.todaka.summarloom.core;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.todaka.summarloom.json.JsonMapper;
-import dev.todaka.summarloom.sql.PoolState.Claim;
+import dev.todaka.summarloom.core.PoolState.Claim;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/** Replays traces of specs/sql/pool.qnt, which specs/generate-traces.sh creates. */
+/** Replays traces of specs/core/pool.qnt, which specs/generate-traces.sh creates. */
 class PoolStateConformanceTest {
 
     private static final int SLOTS = 2;

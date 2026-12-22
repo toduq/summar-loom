@@ -1,0 +1,15 @@
+plugins {
+    id 'summar.library'
+}
+
+dependencies {
+    api project(':summar-sql')
+    testImplementation project(':summar-json')
+}
+
+// The integration tests are skipped without a server. See PostgresIntegrationTest
+tasks.named('test') {
+    ['SUMMAR_POSTGRES_TEST_URL', 'SUMMAR_POSTGRES_TEST_CA'].each { name ->
+        inputs.property(name, providers.environmentVariable(name)).optional(true)
+    }
+}

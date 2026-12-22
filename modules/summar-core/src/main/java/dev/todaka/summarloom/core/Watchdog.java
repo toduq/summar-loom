@@ -1,6 +1,5 @@
-package dev.todaka.summarloom.mysql;
+package dev.todaka.summarloom.core;
 
-import dev.todaka.summarloom.core.SocketConnection;
 import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,7 +12,7 @@ final class Watchdog {
     private static final Set<SocketConnection> CONNECTIONS = ConcurrentHashMap.newKeySet();
 
     static {
-        Thread.ofVirtual().name("mysql-watchdog").start(Watchdog::watch);
+        Thread.ofVirtual().name("socket-watchdog").start(Watchdog::watch);
     }
 
     private Watchdog() {}

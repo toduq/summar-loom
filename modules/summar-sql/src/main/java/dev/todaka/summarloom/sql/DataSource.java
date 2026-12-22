@@ -11,5 +11,5 @@ public interface DataSource {
     Connection getConnection();
 
     /** Whether a backslash escapes the next character in a string literal. */
-    boolean hasBackslashEscapes();
+    SqlSyntax syntax();
 }

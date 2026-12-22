@@ -18,28 +18,21 @@ final class NamedSql {
 
     private NamedSql() {}
 
-    /** @param backslashEscapes whether to follow the rules of MySQL, which also differ for comments */
-    static NamedSql parse(String sql, boolean backslashEscapes) {
+    static NamedSql parse(String sql, SqlSyntax syntax) {
         var parsed = new NamedSql();
         int start = 0;
         int i = 0;
         while (i < sql.length()) {
             char c = sql.charAt(i);
             char next = i + 1 < sql.length() ? sql.charAt(i + 1) : 0;
-            if (c == '\'' || c == '"' || c == '`') {
-                i = skipQuoted(sql, i, backslashEscapes && c != '`');
-            } else if (c == '#' && backslashEscapes || c == '-' && next == '-'
-                    && (!backslashEscapes || i + 2 >= sql.length() || sql.charAt(i + 2) <= ' ')) {
-                int end = sql.indexOf('\n', i);
-                i = end < 0 ? sql.length() : end;
-            } else if (c == '/' && next == '*') {
-                int end = sql.indexOf("*/", i + 2);
-                i = end < 0 ? sql.length() : end + 2;
+            int end = syntax.skip(sql, i);
+            if (end > i) {
+                i = end;
             } else if (c == ':' && next == ':') {
                 // A cast in PostgreSQL
                 i += 2;
             } else if (c == ':' && Character.isJavaIdentifierStart(next)) {
-                int end = i + 1;
+                end = i + 1;
                 while (end < sql.length() && Character.isJavaIdentifierPart(sql.charAt(end))) {
                     end++;
                 }
@@ -53,20 +46,6 @@ final class NamedSql {
         }
         parsed.parts.add(sql.substring(start));
         return parsed;
-    }
-
-    private static int skipQuoted(String sql, int start, boolean backslashEscapes) {
-        char quote = sql.charAt(start);
-        for (int i = start + 1; i < sql.length(); i++) {
-            char c = sql.charAt(i);
-            if (c == '\\' && backslashEscapes) {
-                i++;
-            } else if (c == quote) {
-                // A doubled quote starts another literal right away, which has the same effect
-                return i + 1;
-            }
-        }
-        return sql.length();
     }
 
     /**

@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Records what happens on its connections, and answers queries with fixed rows. */
@@ -31,8 +32,8 @@ class FakeDatabase implements ConnectionFactory {
     }
 
     @Override
-    public boolean hasBackslashEscapes() {
-        return true;
+    public SqlSyntax syntax() {
+        return SqlSyntax.MYSQL;
     }
 
     class FakeConnection implements Connection {
@@ -94,7 +95,14 @@ class FakeDatabase implements ConnectionFactory {
                 broken = true;
                 throw new DataAccessResourceFailureException("lost", null);
             }
-            return new UpdateResult(1, 42L);
+            return new UpdateResult(1, List.of());
+        }
+
+        @Override
+        public UpdateResult updateReturningKeys(String sql, List<?> parameters, List<String> keyColumns,
+                Duration timeout) {
+            run(sql + parameters + keyColumns);
+            return new UpdateResult(1, List.of(keyColumns.isEmpty() ? Map.of("a", 1, "b", 2) : Map.of("id", 42L)));
         }
 
         @Override

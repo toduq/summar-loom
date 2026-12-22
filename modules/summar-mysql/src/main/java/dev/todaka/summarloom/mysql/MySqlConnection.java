@@ -1,5 +1,6 @@
 package dev.todaka.summarloom.mysql;
 
+import dev.todaka.summarloom.core.ClientTls;
 import dev.todaka.summarloom.core.Deadline;
 import dev.todaka.summarloom.core.SocketConnection;
 import dev.todaka.summarloom.mysql.PacketReader.MalformedPacketException;
@@ -18,9 +19,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.math.BigInteger;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -95,50 +93,35 @@ final class MySqlConnection implements Connection {
     /** Whether the server has ended the transaction because of an error, which the user must notice. */
     private boolean transactionLost;
 
-    private MySqlConnection(MySqlOptions options, Socket socket) throws IOException {
+    private MySqlConnection(MySqlOptions options, SocketConnection socket) {
         this.options = options;
-        this.socket = new SocketConnection(socket, WRITE_TIMEOUT);
+        this.socket = socket;
         this.state = new SessionState(switch (sslMode()) {
             case DISABLED -> TlsMode.DISABLED;
             case PREFERRED -> TlsMode.PREFERRED;
             default -> TlsMode.REQUIRED;
         });
-        this.channel = new PacketChannel(this.socket, options.maxAllowedPacket());
+        this.channel = new PacketChannel(socket, options.maxAllowedPacket());
     }
 
     static MySqlConnection connect(MySqlOptions options, Deadline limit) {
         Duration timeout = limit.remaining().compareTo(options.connectTimeout()) < 0
                 ? limit.remaining() : options.connectTimeout();
         Deadline deadline = Deadline.after(timeout);
-        IOException failure = null;
         try {
-            for (InetAddress address : InetAddress.getAllByName(options.host())) {
-                var socket = new Socket();
-                try {
-                    socket.connect(new InetSocketAddress(address, options.port()),
-                            (int) Math.max(1, deadline.remaining().toMillis()));
-                    socket.setTcpNoDelay(true);
-                    socket.setKeepAlive(true);
-                } catch (IOException e) {
-                    socket.close();
-                    failure = e;
-                    continue;
-                }
-                var connection = new MySqlConnection(options, socket);
-                Watchdog.add(connection.socket);
-                try {
-                    connection.open(deadline);
-                    return connection;
-                } catch (Throwable e) {
-                    connection.state.abort();
-                    connection.release();
-                    throw e;
-                }
+            var connection = new MySqlConnection(options,
+                    SocketConnection.open(options.host(), options.port(), deadline, WRITE_TIMEOUT));
+            try {
+                connection.open(deadline);
+                return connection;
+            } catch (Throwable e) {
+                connection.state.abort();
+                connection.socket.abort();
+                throw e;
             }
         } catch (IOException e) {
-            failure = e;
+            throw new CannotGetConnectionException("Cannot connect to MySQL at " + options + ": " + e, e);
         }
-        throw new CannotGetConnectionException("Cannot connect to MySQL at " + options + ": " + failure, failure);
     }
 
     /** By default, verifies every server except those on the same machine. */
@@ -260,7 +243,8 @@ final class MySqlConnection implements Connection {
 
     private void startTls(Deadline deadline) throws IOException {
         SslMode mode = sslMode();
-        var context = TlsContexts.create(mode, options.trust());
+        var context = mode == SslMode.PREFERRED || mode == SslMode.REQUIRED
+                ? ClientTls.trustingEveryone() : ClientTls.verifying(options.trust());
         try {
             socket.startClientTls(context.getSocketFactory(), options.host(), mode == SslMode.VERIFY_IDENTITY,
                     deadline.remaining());
@@ -314,6 +298,12 @@ final class MySqlConnection implements Connection {
             case UpdateResult result -> result;
             default -> throw new AssertionError();
         };
+    }
+
+    @Override
+    public UpdateResult updateReturningKeys(String sql, List<?> parameters, List<String> keyColumns, Duration timeout) {
+        // The server always reports the key, and only this one
+        return update(sql, parameters, timeout);
     }
 
     private MySqlResultSet select(String sql, Deadline deadline) {
@@ -441,7 +431,7 @@ final class MySqlConnection implements Connection {
         } catch (EOFException e) {
             // Nothing is left to stop
             state.abort();
-            release();
+            socket.abort();
             throw new DataAccessResourceFailureException(e.getMessage(), e);
         } catch (IOException e) {
             abort();
@@ -516,8 +506,8 @@ final class MySqlConnection implements Connection {
         }
         // Without autocommit, the next statement would silently start a transaction
         state.ok((status & SERVER_STATUS_IN_TRANS) != 0 || (status & SERVER_STATUS_AUTOCOMMIT) == 0);
-        return new UpdateResult(affected, insertId == 0 ? null
-                : insertId > 0 ? (Number) insertId : new BigInteger(Long.toUnsignedString(insertId)));
+        Number key = insertId > 0 ? (Number) insertId : new BigInteger(Long.toUnsignedString(insertId));
+        return new UpdateResult(affected, insertId == 0 ? List.of() : List.of(Map.of("GENERATED_KEY", key)));
     }
 
     /** Processes an error that ends a response. Returns the exception to throw. */
@@ -527,7 +517,7 @@ final class MySqlConnection implements Connection {
         state.error();
         if (MySqlErrors.isFatal(code)) {
             state.abort();
-            release();
+            socket.abort();
         } else if (state.isInTransaction() && (code == MySqlErrors.DEADLOCK
                 || code == MySqlErrors.LOCK_WAIT_TIMEOUT && rollsBackOnLockTimeout)) {
             transactionLost = true;
@@ -589,7 +579,7 @@ final class MySqlConnection implements Connection {
     @Override
     public void abort() {
         Phase previous = state.abort();
-        release();
+        socket.abort();
         if (previous == Phase.AWAITING || previous == Phase.COLUMNS || previous == Phase.ROWS) {
             // The server does not notice by itself that nobody waits for the statement anymore
             Thread.ofVirtual().name("mysql-kill").start(this::kill);
@@ -614,11 +604,6 @@ final class MySqlConnection implements Connection {
     /** Closes the session when nobody wants the rest of the rows. The server notices that while sending them. */
     void abandon() {
         state.abort();
-        release();
-    }
-
-    private void release() {
-        Watchdog.remove(socket);
         socket.abort();
     }
 
@@ -632,7 +617,6 @@ final class MySqlConnection implements Connection {
                 // Closing is enough
             }
         }
-        Watchdog.remove(socket);
         socket.close();
     }
 }

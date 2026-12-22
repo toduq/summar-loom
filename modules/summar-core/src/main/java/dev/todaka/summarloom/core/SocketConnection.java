@@ -3,6 +3,8 @@ package dev.todaka.summarloom.core;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
@@ -13,7 +15,7 @@ import javax.net.ssl.SSLSocketFactory;
  * A blocking socket on which reads always have a timeout and writes can be cut off.
  *
  * <p>The JDK has no write timeout for sockets, so the owner must call {@link #abortIfOverdue()}
- * periodically from another thread.
+ * periodically from another thread, except for connections created with {@link #open}.
  */
 public final class SocketConnection implements AutoCloseable {
 
@@ -36,6 +38,33 @@ public final class SocketConnection implements AutoCloseable {
         this.raw = socket;
         this.writeTimeout = writeTimeout;
         use(socket);
+    }
+
+    /**
+     * Connects to the first address of the host that accepts the connection. Blocked writes are cut
+     * off without any help of the caller.
+     */
+    public static SocketConnection open(String host, int port, Deadline deadline, Duration writeTimeout)
+            throws IOException {
+        IOException failure = null;
+        for (InetAddress address : InetAddress.getAllByName(host)) {
+            if (failure != null && deadline.isExpired()) {
+                break;
+            }
+            var socket = new Socket();
+            try {
+                socket.connect(new InetSocketAddress(address, port), toMillis(deadline.remaining()));
+                socket.setTcpNoDelay(true);
+                socket.setKeepAlive(true);
+                var connection = new SocketConnection(socket, writeTimeout);
+                Watchdog.add(connection);
+                return connection;
+            } catch (IOException e) {
+                socket.close();
+                failure = e;
+            }
+        }
+        throw failure;
     }
 
     private void use(Socket socket) throws IOException {
@@ -134,6 +163,7 @@ public final class SocketConnection implements AutoCloseable {
 
     /** Closes the socket immediately, unblocking any thread that is using it. */
     public void abort() {
+        Watchdog.remove(this);
         try {
             // Closing the TLS layer could wait for the blocked writer, so close the raw socket
             raw.close();

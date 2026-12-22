@@ -1,3 +1,7 @@
 plugins {
     id 'summar.library'
 }
+
+dependencies {
+    testImplementation project(':summar-json')
+}

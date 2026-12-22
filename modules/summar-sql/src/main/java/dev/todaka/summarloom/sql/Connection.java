@@ -22,6 +22,13 @@ public interface Connection extends AutoCloseable {
     /** Runs a statement that returns no rows. */
     UpdateResult update(String sql, List<?> parameters, Duration timeout);
 
+    /**
+     * Runs an insert and returns the generated keys.
+     *
+     * @param keyColumns the names of the columns to return, or an empty list for the default of the database
+     */
+    UpdateResult updateReturningKeys(String sql, List<?> parameters, List<String> keyColumns, Duration timeout);
+
     /** Starts a transaction. Without one, every statement is committed immediately. */
     void begin(Isolation isolation, boolean readOnly);
 

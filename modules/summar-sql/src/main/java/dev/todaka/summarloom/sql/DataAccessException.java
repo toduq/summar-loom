@@ -16,7 +16,7 @@ public class DataAccessException extends RuntimeException {
 
     /** Creates an exception for an error reported by the database. */
     public DataAccessException(String message, String sqlState, int errorCode) {
-        super(message + " (SQLSTATE " + sqlState + ", error " + errorCode + ")");
+        super(message + " (SQLSTATE " + sqlState + (errorCode == 0 ? "" : ", error " + errorCode) + ")");
         this.sqlState = sqlState;
         this.errorCode = errorCode;
     }

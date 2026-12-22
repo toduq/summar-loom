@@ -87,8 +87,11 @@ class JdbcClientTest {
         assertEquals(List.of("1:a = ? AND b = ?[1, DONE]", "1:close result",
                 "1:a = ? AND b IN (?, ?) AND c = ?[x, 1, 2, x]", "1:a = ?[null]"), database.log);
         var holder = new KeyHolder();
-        assertEquals(1, client.sql("insert").update(holder));
+        assertEquals(1, client.sql("insert").update(holder, "id"));
         assertEquals(42, holder.getKeyAs(Integer.class));
+        client.sql("insert").update(holder);
+        assertEquals(2, holder.getKeys().size());
+        assertThrows(InvalidDataAccessApiUsageException.class, holder::getKey);
 
         assertThrows(InvalidDataAccessApiUsageException.class, () -> client.sql(":a").param("b", 1).update());
         assertThrows(InvalidDataAccessApiUsageException.class, () -> client.sql(":a :b").param("b", 1).update());
@@ -112,14 +115,35 @@ class JdbcClientTest {
         "'unclosed :x' :x '        | 'unclosed :x' ? '",
     })
     void replacesNamedParameters(String sql, String expected) {
-        assertEquals(expected, NamedSql.parse(sql, true).expand(Map.of("x", 1), new ArrayList<>()));
+        assertEquals(expected, NamedSql.parse(sql, SqlSyntax.MYSQL).expand(Map.of("x", 1), new ArrayList<>()));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '~', value = {
+        "'it\\' = :x                 | 'it\\' = ?",
+        "E'it\\' :x' = :x            | E'it\\' :x' = ?",
+        "typE'it\\' = :x             | typE'it\\' = ?",
+        "/* /* :x */ :x */ :x        | /* /* :x */ :x */ ?",
+        "$$ :x ' $$ = :x             | $$ :x ' $$ = ?",
+        "$a$ :x $$ :x $a$ = :x       | $a$ :x $$ :x $a$ = ?",
+        "$1 = :x $ :x                | $1 = ? $ ?",
+        "a$b$ = :x                   | a$b$ = ?",
+        "5--:x                       | 5--:x",
+        "a # :x                      | a # ?",
+        "a::text = :x                | a::text = ?",
+        "\"it\"\":x\" = :x            | \"it\"\":x\" = ?",
+    })
+    void followsTheSyntaxOfPostgres(String sql, String expected) {
+        boolean used = !sql.equals(expected);
+        assertEquals(expected, NamedSql.parse(sql, SqlSyntax.POSTGRESQL)
+                .expand(used ? Map.of("x", 1) : Map.of(), new ArrayList<>()));
     }
 
     @Test
     void ignoresParametersInLineComments() {
-        assertEquals("a -- :x '\n= ? # :x", NamedSql.parse("a -- :x '\n= :x # :x", true)
+        assertEquals("a -- :x '\n= ? # :x", NamedSql.parse("a -- :x '\n= :x # :x", SqlSyntax.MYSQL)
                 .expand(Map.of("x", 1), new ArrayList<>()));
-        assertEquals("a --:x\n= ?", NamedSql.parse("a --:x\n= :x", false).expand(Map.of("x", 1), new ArrayList<>()));
+        assertEquals("a --:x\n= ?", NamedSql.parse("a --:x\n= :x", SqlSyntax.POSTGRESQL).expand(Map.of("x", 1), new ArrayList<>()));
     }
 
     @Test

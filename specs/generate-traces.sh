@@ -24,5 +24,6 @@ generate() {
 }
 
 generate http/http1 summar-http-server 25
-generate sql/pool summar-sql 60
+generate core/pool summar-core 60
 generate mysql/session summar-mysql 40
+generate postgres/session summar-postgres 40

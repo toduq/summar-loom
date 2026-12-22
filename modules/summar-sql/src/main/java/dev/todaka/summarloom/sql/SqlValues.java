@@ -29,7 +29,7 @@ final class SqlValues {
         return type.isPrimitive() || type.isEnum() || type == Object.class || type == String.class
                 || type == byte[].class || type == Boolean.class || type == Character.class || type == UUID.class
                 || Number.class.isAssignableFrom(type) || Temporal.class.isAssignableFrom(type)
-                || type == Duration.class;
+                || type == Duration.class || type.isArray();
     }
 
     /** Prepares a parameter for the driver. */

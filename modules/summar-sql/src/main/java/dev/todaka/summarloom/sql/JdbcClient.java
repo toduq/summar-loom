@@ -99,15 +99,19 @@ public final class JdbcClient {
 
         /** Runs the statement and returns the number of affected rows. */
         public int update() {
-            return update(new KeyHolder());
+            var parameters = new ArrayList<Object>();
+            return template.update(prepare(parameters), JdbcTemplate.convert(parameters));
         }
 
-        /** Runs an insert and stores the generated key in the holder. */
-        public int update(KeyHolder keyHolder) {
+        /**
+         * Runs an insert and stores the generated keys in the holder.
+         *
+         * @param keyColumnNames the columns to return, which PostgreSQL needs to know
+         */
+        public int update(KeyHolder keyHolder, String... keyColumnNames) {
             var parameters = new ArrayList<Object>();
-            UpdateResult result = template.updateForResult(prepare(parameters), JdbcTemplate.convert(parameters));
-            keyHolder.setKey(result.generatedKey());
-            return Math.toIntExact(result.updateCount());
+            return template.update(prepare(parameters), JdbcTemplate.convert(parameters), keyHolder,
+                    List.of(keyColumnNames));
         }
 
         private String prepare(List<Object> parameters) {
@@ -119,7 +123,7 @@ public final class JdbcClient {
                 throw new InvalidDataAccessApiUsageException(
                         "Named parameters and question marks cannot be used together", null);
             }
-            return NamedSql.parse(sql, template.dataSource().hasBackslashEscapes()).expand(named, parameters);
+            return NamedSql.parse(sql, template.dataSource().syntax()).expand(named, parameters);
         }
     }
 
