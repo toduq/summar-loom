@@ -18,13 +18,14 @@ final class InvocableMethod {
     private final List<ArgumentResolver> resolvers = new ArrayList<>();
 
     /** @param exceptionHandler whether exceptions are allowed as parameters */
-    InvocableMethod(Object bean, Method method, JsonMapper json, boolean exceptionHandler) {
+    InvocableMethod(Object bean, Method method, JsonMapper json, List<HandlerMethodArgumentResolver> custom,
+            boolean exceptionHandler) {
         this.bean = bean;
         this.method = method;
         this.parameters = method.getParameters();
         for (int i = 0; i < parameters.length; i++) {
             resolvers.add(ArgumentResolver.create(parameters[i], method.getGenericParameterTypes()[i], json,
-                    exceptionHandler));
+                    custom, exceptionHandler));
         }
         method.setAccessible(true);
     }

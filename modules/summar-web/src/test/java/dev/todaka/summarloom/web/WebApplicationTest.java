@@ -133,6 +133,21 @@ class WebApplicationTest {
         assertEquals(expected, post("/search?q=x", "application/x-www-form-urlencoded", "page=2&tags=a&tags=b").body());
     }
 
+    @Test
+    void suppliesParametersWithCustomResolvers() throws Exception {
+        // The client cannot replace the values with parameters of the same names
+        assertEquals("User[id=5, name=current] 5 n",
+                get("/current-user?id=1&name=n&user=x", "X-User-Id", "5").body());
+        assertEquals(400, get("/current-user", "X-User-Id", "10").statusCode());
+        assertEquals(401, get("/current-user?id=1&name=n").statusCode());
+    }
+
+    @Test
+    void readsAttributesOfTheRequest() throws Exception {
+        assertEquals("yes null Optional.empty", get("/attributes?missing=x").body());
+        assertEquals(400, get("/missing-attribute?missing=x").statusCode());
+    }
+
     @ParameterizedTest
     @CsvSource({
         "GET, /nothing, 404", "GET, /users/, 404", "PUT, /users/1, 405", "GET, /users/abc, 400",

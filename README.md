@@ -108,7 +108,7 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Conditions | `@Profile`, `@ConditionalOnProperty`, `@ConditionalOnMissingBean`, auto-configuration by libraries |
 | Lifecycle | `@PostConstruct`, `@PreDestroy`, `AutoCloseable` beans, `CommandLineRunner`, `ApplicationRunner`, `@EventListener` |
 | Configuration | `application.yml` and `application.properties`, profiles, environment variables, command line arguments, relaxed names, placeholders, `@ConfigurationProperties` for records and JavaBeans |
-| Controllers | `@RestController`, `@RequestMapping` and its shortcuts, `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@CookieValue`, `@RequestBody`, `@ModelAttribute`, `ResponseEntity`, `StreamingResponseBody` |
+| Controllers | `@RestController`, `@RequestMapping` and its shortcuts, `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@CookieValue`, `@RequestBody`, `@ModelAttribute`, `@RequestAttribute`, custom parameters with `HandlerMethodArgumentResolver`, `ResponseEntity`, `StreamingResponseBody` |
 | Errors | `@ExceptionHandler`, `@RestControllerAdvice`, `@ResponseStatus`, `ResponseStatusException`, the JSON error format of Spring Boot |
 | Validation | `@Valid` with `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size`, `@Min`, `@Max`, `@Positive`, `@PositiveOrZero`, `@Email`, `@Pattern`, also directly on parameters |
 | Logging | `Logger` with levels, lazy messages, and attributes; `MDC`; text or JSON output |
@@ -308,6 +308,7 @@ These simplifications are deliberate:
 - Request bodies have a size limit by default, and paths containing encoded slashes or `..` are rejected.
 - A returned `String` is sent as `text/plain` unless `produces` says otherwise, whatever the client accepts.
 - In error responses, headers set by filters and interceptors are kept. Those set by the controller that failed are dropped.
+- A `HandlerMethodArgumentResolver` receives the `java.lang.reflect.Parameter`. It is asked before a parameter is bound to the request, so that clients cannot supply its value.
 - JSON numbers with a fraction are not silently truncated to integers.
 - There is no view rendering, so `@Controller` methods need `@ResponseBody` or `ResponseEntity`.
 - `@Transactional` also applies when a method is called by another one of the same object. If it cannot take effect, for example on a private method or a bean created by a `@Bean` method, the application does not start.

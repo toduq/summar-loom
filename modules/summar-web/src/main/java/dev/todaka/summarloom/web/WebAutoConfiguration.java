@@ -10,6 +10,7 @@ import dev.todaka.summarloom.context.ObjectProvider;
 import dev.todaka.summarloom.context.Value;
 import dev.todaka.summarloom.json.JsonMapper;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Starts a web server in every application that uses this module. */
@@ -35,11 +36,15 @@ public class WebAutoConfiguration implements AutoConfiguration {
         // Collects the controllers when the server starts, after all beans have been created
         return new WebServer(properties, shutdownTimeout, () -> {
             var interceptors = new InterceptorRegistry();
-            configurers.orderedStream().forEach(configurer -> configurer.addInterceptors(interceptors));
+            var resolvers = new ArrayList<HandlerMethodArgumentResolver>();
+            configurers.orderedStream().forEach(configurer -> {
+                configurer.addInterceptors(interceptors);
+                configurer.addArgumentResolvers(resolvers);
+            });
             boolean includeMessage = properties.error() != null
                     && properties.error().includeMessage() == ServerProperties.Error.IncludeMessage.ALWAYS;
-            return new DispatcherHandler(new ControllerMappings(context, json), filters.orderedStream().toList(),
-                    interceptors, json, includeMessage);
+            return new DispatcherHandler(new ControllerMappings(context, json, resolvers),
+                    filters.orderedStream().toList(), interceptors, json, includeMessage);
         });
     }
 }

@@ -6,6 +6,9 @@ import dev.todaka.summarloom.http.server.*;
 import dev.todaka.summarloom.logging.MDC;
 import dev.todaka.summarloom.web.*;
 import dev.todaka.summarloom.web.validation.*;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.reflect.Parameter;
 import java.net.URI;
 import java.time.LocalDate;
 import java.util.List;
@@ -20,6 +23,9 @@ public class WebApplication {
     record User(long id, @NotBlank String name) {}
 
     record Search(String q, int page, List<String> tags) {}
+
+    @Retention(RetentionPolicy.RUNTIME)
+    @interface CurrentUser {}
 
     static class NotFound extends RuntimeException {
         NotFound(String message) {
@@ -116,6 +122,22 @@ public class WebApplication {
             response.getOutputStream().write("raw".getBytes());
         }
 
+        @GetMapping("/current-user")
+        String currentUser(@CurrentUser User user, @CurrentUser @Max(9) long id, String name) {
+            return user + " " + id + " " + name;
+        }
+
+        @GetMapping("/attributes")
+        String attributes(@RequestAttribute String filtered, @RequestAttribute(required = false) String missing,
+                @RequestAttribute("missing") Optional<String> optional) {
+            return filtered + " " + missing + " " + optional;
+        }
+
+        @GetMapping("/missing-attribute")
+        String missingAttribute(@RequestAttribute String missing) {
+            return missing;
+        }
+
         @GetMapping("/log-context")
         String logContext() {
             return MDC.getCopyOfContextMap().toString();
@@ -186,6 +208,26 @@ public class WebApplication {
 
     @Configuration
     static class WebConfig implements WebMvcConfigurer {
+        @Override
+        public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+            resolvers.add(new HandlerMethodArgumentResolver() {
+                @Override
+                public boolean supportsParameter(Parameter parameter) {
+                    return parameter.isAnnotationPresent(CurrentUser.class);
+                }
+
+                @Override
+                public Object resolveArgument(Parameter parameter, HttpServerRequest request) {
+                    String id = request.getHeader("X-User-Id");
+                    if (id == null) {
+                        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+                    }
+                    return parameter.getType() == long.class ? (Object) Long.valueOf(id)
+                            : new User(Long.parseLong(id), "current");
+                }
+            });
+        }
+
         @Override
         public void addInterceptors(InterceptorRegistry registry) {
             registry.addInterceptor(new HandlerInterceptor() {

@@ -38,7 +38,8 @@ interface ArgumentResolver {
     }
 
     /** Selects the resolver at startup, so that unsupported parameters are found early. */
-    static ArgumentResolver create(Parameter parameter, Type type, JsonMapper json, boolean exceptionHandler) {
+    static ArgumentResolver create(Parameter parameter, Type type, JsonMapper json,
+            List<HandlerMethodArgumentResolver> custom, boolean exceptionHandler) {
         Class<?> raw = parameter.getType();
         if (raw == HttpServerRequest.class) {
             return RequestContext::request;
@@ -88,9 +89,21 @@ interface ArgumentResolver {
                     (context, name) -> context.request().getCookies().stream()
                             .filter(cookie -> cookie.name().equals(name)).map(HttpCookie::value).limit(1).toList());
         }
+        var requestAttribute = parameter.getAnnotation(RequestAttribute.class);
+        if (requestAttribute != null) {
+            return attribute(parameter, requestAttribute);
+        }
         var requestBody = parameter.getAnnotation(RequestBody.class);
         if (requestBody != null) {
             return validating(parameter, body(type, raw, requestBody.required(), json));
+        }
+        // Before the parameters of the request, so that clients can never supply such a value themselves
+        if (!parameter.isAnnotationPresent(ModelAttribute.class)) {
+            for (HandlerMethodArgumentResolver resolver : custom) {
+                if (resolver.supportsParameter(parameter)) {
+                    return context -> resolver.resolveArgument(parameter, context.request());
+                }
+            }
         }
         if (!parameter.isAnnotationPresent(ModelAttribute.class) && ConversionService.canConvert(type)) {
             // As in Spring, simple parameters without an annotation are optional request parameters
@@ -129,16 +142,11 @@ interface ArgumentResolver {
 
     private static ArgumentResolver named(Parameter parameter, Type type, String kind, String value, String alias,
             boolean required, String defaultValue, Lookup lookup) {
-        String declared = value.isEmpty() ? alias : value;
-        if (declared.isEmpty() && !parameter.isNamePresent()) {
-            throw new IllegalStateException("The names of the parameters of " + parameter.getDeclaringExecutable()
-                    + " are missing. Compile with -parameters or name them in the annotations");
-        }
+        String name = name(parameter, value, alias);
         if (!ConversionService.canConvert(type)) {
             throw new IllegalStateException("Cannot convert a " + kind + " to parameter " + parameter + " of "
                     + parameter.getDeclaringExecutable());
         }
-        String name = declared.isEmpty() ? parameter.getName() : declared;
         boolean hasDefault = !defaultValue.equals(RequestParam.NO_DEFAULT);
         boolean optional = parameter.getType() == Optional.class;
         boolean primitive = parameter.getType().isPrimitive();
@@ -170,6 +178,31 @@ interface ArgumentResolver {
                 throw new MissingRequestValueException(kind + " '" + name + "'");
             }
             return null;
+        };
+    }
+
+    private static String name(Parameter parameter, String value, String alias) {
+        String declared = value.isEmpty() ? alias : value;
+        if (declared.isEmpty() && !parameter.isNamePresent()) {
+            throw new IllegalStateException("The names of the parameters of " + parameter.getDeclaringExecutable()
+                    + " are missing. Compile with -parameters or name them in the annotations");
+        }
+        return declared.isEmpty() ? parameter.getName() : declared;
+    }
+
+    private static ArgumentResolver attribute(Parameter parameter, RequestAttribute annotation) {
+        String name = name(parameter, annotation.value(), annotation.name());
+        boolean optional = parameter.getType() == Optional.class;
+        boolean required = annotation.required() || parameter.getType().isPrimitive();
+        return context -> {
+            Object value = context.request().getAttribute(name);
+            if (optional) {
+                return Optional.ofNullable(value);
+            }
+            if (value == null && required) {
+                throw new MissingRequestValueException("request attribute '" + name + "'");
+            }
+            return value;
         };
     }
 

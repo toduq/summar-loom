@@ -40,13 +40,15 @@ final class ControllerMappings {
     }
 
     private final JsonMapper json;
+    private final List<HandlerMethodArgumentResolver> resolvers;
     private final RouteTable routes;
     /** The exception handlers of each controller class, and those that apply to all. */
     private final Map<Class<?>, Map<Class<?>, InvocableMethod>> localHandlers = new HashMap<>();
     private final List<Map<Class<?>, InvocableMethod>> globalHandlers = new ArrayList<>();
 
-    ControllerMappings(ApplicationContext context, JsonMapper json) {
+    ControllerMappings(ApplicationContext context, JsonMapper json, List<HandlerMethodArgumentResolver> resolvers) {
         this.json = json;
+        this.resolvers = resolvers;
         var found = new ArrayList<Route>();
         for (String name : context.getBeanNamesForAnnotation(Controller.class)) {
             addController(context.getType(name), context.getBean(name, Object.class), found);
@@ -75,7 +77,7 @@ final class ControllerMappings {
                 continue;
             }
             checkReturnType(type, method);
-            var handler = new InvocableMethod(bean, method, json, false);
+            var handler = new InvocableMethod(bean, method, json, resolvers, false);
             var methods = mapping.methods.isEmpty() ? shared.methods : mapping.methods;
             var consumes = mapping.consumes.isEmpty() ? shared.consumes : mapping.consumes;
             var produces = mapping.produces.isEmpty() ? shared.produces : mapping.produces;
@@ -144,7 +146,7 @@ final class ControllerMappings {
                 continue;
             }
             checkReturnType(type, method);
-            var handler = new InvocableMethod(bean, method, json, true);
+            var handler = new InvocableMethod(bean, method, json, resolvers, true);
             List<Class<?>> exceptions = new ArrayList<>(List.of(annotation.value()));
             if (exceptions.isEmpty()) {
                 Stream.of(method.getParameterTypes()).filter(Throwable.class::isAssignableFrom).forEach(exceptions::add);
