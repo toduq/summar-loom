@@ -1,0 +1,36 @@
+// Conventions shared by every Java project in this repository.
+plugins {
+    id 'java'
+}
+
+group = 'dev.todaka.summarloom'
+version = '0.1.0-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+    // -parameters: bean injection and web binding rely on parameter names
+    options.compilerArgs += ['-parameters', '-Xlint:all,-serial,-processing', '-Werror']
+}
+
+def libs = extensions.getByType(VersionCatalogsExtension).named('libs')
+
+dependencies {
+    testImplementation platform(libs.findLibrary('junit-bom').get())
+    testImplementation libs.findLibrary('junit-jupiter').get()
+    testRuntimeOnly libs.findLibrary('junit-launcher').get()
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
+}

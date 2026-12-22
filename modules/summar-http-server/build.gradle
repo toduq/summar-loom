@@ -1,0 +1,7 @@
+plugins {
+    id 'summar.library'
+}
+
+dependencies {
+    api project(':summar-http')
+}

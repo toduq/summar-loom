@@ -1,0 +1,43 @@
+// Conventions for the published modules under modules/.
+plugins {
+    id 'summar.java-base'
+    id 'java-library'
+}
+
+// Users must never receive anything but Summar Loom modules.
+def externalDependencies = configurations.named('runtimeClasspath').flatMap { classpath ->
+    classpath.incoming.resolutionResult.rootComponent.map { root ->
+        def seen = [] as Set
+        def external = [] as TreeSet
+        def visit
+        visit = { component ->
+            if (!seen.add(component.id)) return
+            if (!(component.id instanceof ProjectComponentIdentifier)) external << component.id.displayName
+            component.dependencies.each { dependency ->
+                if (dependency instanceof ResolvedDependencyResult) {
+                    visit(dependency.selected)
+                } else {
+                    external << dependency.requested.displayName
+                }
+            }
+        }
+        visit(root)
+        external as List
+    }
+}
+
+def checkZeroDependencies = tasks.register('checkZeroDependencies') {
+    description = 'Fails if a published module has an external runtime dependency.'
+    group = 'verification'
+    inputs.property('externalDependencies', externalDependencies)
+    doLast {
+        def external = inputs.properties['externalDependencies']
+        if (!external.isEmpty()) {
+            throw new GradleException("External runtime dependencies are not allowed: ${external.join(', ')}")
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn checkZeroDependencies
+}

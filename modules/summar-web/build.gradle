@@ -1,0 +1,9 @@
+plugins {
+    id 'summar.library'
+}
+
+dependencies {
+    api project(':summar-context')
+    api project(':summar-json')
+    api project(':summar-http-server')
+}
