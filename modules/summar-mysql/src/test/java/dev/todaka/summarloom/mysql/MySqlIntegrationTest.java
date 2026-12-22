@@ -200,6 +200,23 @@ class MySqlIntegrationTest {
     }
 
     @Test
+    void keepsValuesOutOfErrors() {
+        jdbc.update("INSERT INTO item (name) VALUES ('confidential')");
+        jdbc.execute("DROP TABLE IF EXISTS typed");
+        jdbc.execute("CREATE TABLE typed (n INT, d DATE, u BINARY(16))");
+        try (var connection = connect("")) {
+            for (String sql : List.of("INSERT INTO item (name) VALUES (?)", "INSERT INTO typed (n) VALUES (?)",
+                    "INSERT INTO typed (d) VALUES (?)", "INSERT INTO typed (u) VALUES (uuid_to_bin(?))",
+                    "INSERT INTO typed (n) VALUES (CAST(? AS SIGNED))")) {
+                var e = assertThrows(DataAccessException.class,
+                        () -> connection.update(sql, List.of("confidential"), null));
+                assertTrue(e.getMessage().contains("'...'"), e.getMessage());
+                assertFalse(e.getMessage().contains("confidential"), e.getMessage());
+            }
+        }
+    }
+
+    @Test
     void translatesErrorsAndContinues() {
         jdbc.update("INSERT INTO item (name) VALUES ('e')");
         try (var connection = connect("")) {

@@ -9,6 +9,7 @@ import dev.todaka.summarloom.sql.DuplicateKeyException;
 import dev.todaka.summarloom.sql.PermissionDeniedDataAccessException;
 import dev.todaka.summarloom.sql.QueryTimeoutException;
 import dev.todaka.summarloom.sql.UncategorizedSqlException;
+import java.util.regex.Pattern;
 
 /** Selects the exception for an error of the server. */
 final class MySqlErrors {
@@ -16,9 +17,14 @@ final class MySqlErrors {
     static final int DEADLOCK = 1213;
     static final int LOCK_WAIT_TIMEOUT = 1205;
 
+    /** A quoted value that is followed by the name of the key, column, or function. */
+    private static final Pattern VALUE_BEFORE_NAME = Pattern.compile("'.*'(?= for (?:key|column|function) )", Pattern.DOTALL);
+    private static final Pattern QUOTED = Pattern.compile("'.*", Pattern.DOTALL);
+
     private MySqlErrors() {}
 
-    static DataAccessException translate(int code, String state, String message) {
+    static DataAccessException translate(int code, String state, String text) {
+        String message = withoutValues(code, text);
         return switch (code) {
             case 1022, 1062, 1586 -> new DuplicateKeyException(message, state, code);
             case 1048, 1216, 1217, 1264, 1265, 1364, 1366, 1406, 1451, 1452, 1557, 3819 ->
@@ -35,6 +41,20 @@ final class MySqlErrors {
                 case "42" -> new BadSqlGrammarException(message, state, code);
                 default -> new UncategorizedSqlException(message, state, code);
             };
+        };
+    }
+
+    /** Removes the values of parameters and rows, which the server quotes in some messages. */
+    private static String withoutValues(int code, String message) {
+        return switch (code) {
+            // Such as: Duplicate entry 'x' for key 'user.email'. The value may contain quotes itself
+            case 1062, 1292, 1300, 1366, 1367, 1411, 1525, 1569, 1586, 1690, 1761, 1762 -> {
+                var matcher = VALUE_BEFORE_NAME.matcher(message);
+                // Without a known end, such as in other languages, nothing after the first quote is certain
+                yield matcher.find() ? matcher.replaceFirst("'...'") : QUOTED.matcher(message).replaceFirst("'...'");
+            }
+            case 1526 -> "Table has no partition for the value";
+            default -> message;
         };
     }
 
