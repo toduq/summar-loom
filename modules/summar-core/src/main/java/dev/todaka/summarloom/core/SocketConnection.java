@@ -145,7 +145,13 @@ public final class SocketConnection implements AutoCloseable {
             throw new SocketTimeoutException("Read deadline exceeded");
         }
         socket.setSoTimeout(toMillis(timeout));
-        return in.read(buffer, offset, length);
+        // With TLS, reading can also write, for example to answer a key update, and that has no timeout
+        abortDeadline = Deadline.after(timeout.plus(writeTimeout));
+        try {
+            return in.read(buffer, offset, length);
+        } finally {
+            abortDeadline = null;
+        }
     }
 
     private static int toMillis(Duration duration) {
@@ -153,7 +159,7 @@ public final class SocketConnection implements AutoCloseable {
         return Math.clamp(duration.toMillis(), 1, Integer.MAX_VALUE);
     }
 
-    /** Closes the socket if a write or handshake has been blocked for too long. */
+    /** Closes the socket if an operation on it has been blocked for too long. */
     public void abortIfOverdue() {
         Deadline deadline = abortDeadline;
         if (deadline != null && deadline.isExpired()) {

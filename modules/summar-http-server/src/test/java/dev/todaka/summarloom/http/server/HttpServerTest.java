@@ -14,11 +14,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -283,6 +288,48 @@ class HttpServerTest {
             started.await();
             assertFalse(server.stop(Duration.ofMillis(100)));
             assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void doesNotReportHandlersThatReturnAfterTermination() throws Exception {
+        var started = new CountDownLatch(1);
+        var errors = new ConcurrentLinkedQueue<LogRecord>();
+        var log = new Handler() {
+            @Override
+            public void publish(LogRecord entry) {
+                if (entry.getLevel() == Level.SEVERE) {
+                    errors.add(entry);
+                }
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        var logger = Logger.getLogger(HttpServer.class.getName());
+        logger.addHandler(log);
+        try {
+            start((_, _) -> {
+                started.countDown();
+                try {
+                    Thread.sleep(Duration.ofMinutes(1));
+                } catch (InterruptedException _) {
+                    // Returns normally, as if the request had been handled
+                }
+            });
+            try (var socket = connect()) {
+                socket.getOutputStream().write("GET / HTTP/1.1\r\nHost: h\r\n\r\n".getBytes());
+                started.await();
+                assertFalse(server.stop(Duration.ZERO));
+                // Succeeds once the thread of the connection has ended
+                assertTrue(server.stop(Duration.ofSeconds(5)));
+            }
+            assertEquals(List.of(), errors.stream().map(LogRecord::getMessage).toList());
+        } finally {
+            logger.removeHandler(log);
         }
     }
 

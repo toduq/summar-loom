@@ -7,12 +7,11 @@
 // client does. Connections use the numbers in turn, so any number of them can be served over time.
 //
 // Assumes that:
-// - reading ends by itself, because sockets have a read timeout. How often a slow client can renew it
-//   by sending a little more is not limited here;
-// - writing, TLS handshakes, and closing (TLS sends a last message) can block forever. Only closing
-//   the socket from another thread ends them;
+// - every operation on a socket can block forever, and only closing the socket from another thread
+//   ends it for certain. This includes reading: it has a timeout, but with TLS, it can also write.
+//   How often a slow client can renew the deadline by sending a little more is not limited here;
 // - handlers react to interruption. Until shutdown, they can take as long as they want;
-// - the server is stopped once, and starting a thread does not fail.
+// - the server is stopped once.
 module server {
   type Socket = NoSocket | Open | Closed
 
@@ -62,10 +61,12 @@ module server {
   pure def inHandler(c: Connection): bool = c.work.in(Set(Running, ReadBody, Writing))
 
   // Work that a client can block forever, unless another thread closes the socket
-  pure def canBlock(c: Connection): bool = c.work.in(Set(Handshake, Writing, Closing))
+  pure def canBlock(c: Connection): bool =
+    c.work.in(Set(Handshake, ReadHead, ReadBody, Writing, Closing))
 
   // Work for which the thread sets a deadline that the watchdog enforces
-  pure def hasDeadline(c: Connection): bool = c.work.in(Set(Handshake, Writing, Closing))
+  pure def hasDeadline(c: Connection): bool =
+    c.work.in(Set(Handshake, ReadHead, ReadBody, Writing, Closing))
 
   val stopping = shutdown != NotStopped
   val listening = shutdown.in(Set(NotStopped, Stopping))
@@ -131,6 +132,13 @@ module server {
     acceptor == Starting(i),
     connections' = connections.setBy(i, c => { ...c, work: if (tls) Handshake else ReadHead }),
     permits' = permits, accepting(Acquiring),
+  }
+
+  // The connection is closed and removed from the set before the permit is returned
+  action startFailed(i) = all {
+    acceptor == Starting(i),
+    connections' = connections.set(i, FRESH), permits' = permits + 1,
+    accepting(Acquiring),
   }
 
   // By the interruption or by the flag
@@ -272,7 +280,7 @@ module server {
     nondet flag = Set(true, false).oneOf()
     any {
       acquire, accept(i), acceptFailed, setUpFailed(i), list(i), recheck(i), startThread(i, flag),
-      acceptorEnds,
+      startFailed(i), acceptorEnds,
       handshakeDone(i), receive(i), receiveFailed(i), handlerReads(i), handlerWrites(i),
       handlerContinues(i), finish(i, flag), finishAbruptly(i), closed(i), unlist(i), release(i),
       cutOff(i),
@@ -385,8 +393,8 @@ module server {
   val neverLateConnection = not(shutdown == Stopped and acceptor.in(IDS.map(i => Listed(i))))
 
   // What happens in the end. Only this part needs assumptions about progress: threads continue unless
-  // they are blocked, reads time out, the watchdog runs, and interrupted handlers end. In particular,
-  // nothing is assumed about clients, or about handlers that were not interrupted
+  // they are blocked, the watchdog runs, and interrupted handlers end. In particular, nothing is assumed
+  // about clients, or about handlers that were not interrupted
 
   val everything = (connections, permits, acceptor, shutdown, graceful)
 
@@ -400,9 +408,7 @@ module server {
     IDS.forall(i => and {
       weakFair(any { list(i), setUpFailed(i) }, everything),
       weakFair(recheck(i), everything),
-      weakFair(startThread(i, false), everything),
-      weakFair(all { connections.get(i).work == ReadHead, receiveFailed(i) }, everything),
-      weakFair(all { connections.get(i).work == ReadBody, handlerContinues(i) }, everything),
+      weakFair(any { startThread(i, false), startFailed(i) }, everything),
       weakFair(all { isClosed(i), any { receiveFailed(i), handlerContinues(i), closed(i) } }, everything),
       strongFair(all { connections.get(i).interrupted, finish(i, false) }, everything),
       weakFair(unlist(i), everything), weakFair(release(i), everything),

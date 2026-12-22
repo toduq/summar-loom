@@ -93,14 +93,20 @@ public final class HttpServer implements AutoCloseable {
             // stop() may have missed it
             connection.drain();
         }
-        Thread.ofVirtual().name("http-connection").start(() -> {
-            try {
-                connection.run();
-            } finally {
-                connections.remove(connection);
-                permits.release();
-            }
-        });
+        try {
+            Thread.ofVirtual().name("http-connection").start(() -> {
+                try {
+                    connection.run();
+                } finally {
+                    connections.remove(connection);
+                    permits.release();
+                }
+            });
+        } catch (RuntimeException | Error e) {
+            connection.terminate();
+            connections.remove(connection);
+            throw new IOException("Cannot start a thread", e);
+        }
     }
 
     /** Avoids a busy loop when accepting fails repeatedly, for example without free file descriptors. */

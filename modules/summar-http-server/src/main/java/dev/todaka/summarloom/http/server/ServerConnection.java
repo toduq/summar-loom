@@ -51,7 +51,10 @@ final class ServerConnection implements Runnable {
         } catch (IOException e) {
             LOG.log(System.Logger.Level.DEBUG, "Connection ended", e);
         } catch (RuntimeException | Error e) {
-            LOG.log(System.Logger.Level.ERROR, "Unexpected failure in a connection", e);
+            // After termination by shutdown, the state machine refuses whatever the handler still does
+            boolean terminated = state.phase() == Http1ConnectionState.Phase.CLOSED;
+            LOG.log(terminated ? System.Logger.Level.DEBUG : System.Logger.Level.ERROR,
+                    "Unexpected failure in a connection", e);
         } finally {
             state.abort();
         }

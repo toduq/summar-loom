@@ -444,7 +444,7 @@ A stable release requires every safety property to reach L3 or higher and the co
 | Specification | Level | Implementation |
 |---|---|---|
 | [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState` |
-| [`specs/http/server.qnt`](specs/http/server.qnt) | L3, for 2 permits | `HttpServer` and `ServerConnection`, not checked against the specification yet |
+| [`specs/http/server.qnt`](specs/http/server.qnt) | L3, for 2 permits | `HttpServer` and `ServerConnection`, compared by reading only |
 | [`specs/core/pool.qnt`](specs/core/pool.qnt) | L3, for 2 connections and 4 tasks | `PoolState` |
 | [`specs/mysql/session.qnt`](specs/mysql/session.qnt) | L3 | `SessionState` |
 | [`specs/postgres/session.qnt`](specs/postgres/session.qnt) | L3 | `SessionState` |
