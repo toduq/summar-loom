@@ -24,6 +24,9 @@ final class DispatcherHandler implements HttpHandler {
 
     private static final System.Logger LOG = System.getLogger(DispatcherHandler.class.getName());
 
+    /** The request attribute with the headers that were set before the controller method was called. */
+    private static final String INITIAL_HEADERS = DispatcherHandler.class.getName() + ".initialHeaders";
+
     private final ControllerMappings mappings;
     private final InterceptorRegistry interceptors;
     private final ResponseWriter writer;
@@ -102,6 +105,7 @@ final class DispatcherHandler implements HttpHandler {
                 }
                 entered.add(interceptor);
             }
+            request.setAttribute(INITIAL_HEADERS, copy(response.getHeaders()));
             var context = new RequestContext(request, response, match.variables(), null);
             Object result = match.route().handler().invoke(context);
             writer.write(result, controller.method(), match.route().produces(), request, response);
@@ -132,7 +136,7 @@ final class DispatcherHandler implements HttpHandler {
             writeError(exception, request, response);
             return;
         }
-        response.reset();
+        discard(request, response);
         try {
             Object result = match.handler()
                     .invoke(new RequestContext(request, response, Map.of(), match.exception()));
@@ -145,6 +149,31 @@ final class DispatcherHandler implements HttpHandler {
             }
             writeError(e, request, response);
         }
+    }
+
+    /**
+     * Discards the response of the failed attempt. Headers set by filters and interceptors are kept,
+     * because those for security or CORS matter for errors, too.
+     */
+    private static void discard(HttpServerRequest request, HttpServerResponse response) {
+        var headers = (HttpHeaders) request.getAttribute(INITIAL_HEADERS);
+        if (headers == null) {
+            headers = copy(response.getHeaders());
+            // If the exception handler fails, its headers are discarded as well
+            request.setAttribute(INITIAL_HEADERS, headers);
+        }
+        // These describe the discarded body
+        headers.remove(HttpHeaders.CONTENT_TYPE);
+        headers.remove(HttpHeaders.CONTENT_LENGTH);
+        headers.remove("Content-Encoding");
+        response.reset();
+        response.getHeaders().putAll(headers);
+    }
+
+    private static HttpHeaders copy(HttpHeaders headers) {
+        var copy = new HttpHeaders();
+        copy.putAll(headers);
+        return copy;
     }
 
     /** Responds with the same JSON as the error page of Spring Boot. */
@@ -181,7 +210,7 @@ final class DispatcherHandler implements HttpHandler {
             body.put("message", exception.getMessage());
         }
         body.put("path", request.getRequestURI());
-        response.reset();
+        discard(request, response);
         response.setStatus(status);
         response.getHeaders().putAll(headers);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);

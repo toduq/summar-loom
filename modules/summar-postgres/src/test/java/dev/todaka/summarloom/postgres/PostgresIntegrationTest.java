@@ -228,6 +228,19 @@ class PostgresIntegrationTest {
     }
 
     @Test
+    void keepsValuesOutOfErrors() {
+        jdbc.update("INSERT INTO item (name) VALUES ('confidential')");
+        try (var connection = connect("")) {
+            for (String sql : List.of("INSERT INTO item (name) VALUES (?) RETURNING id", "SELECT ?::text::int",
+                    "SELECT ?::text::date", "SELECT ?::text::json")) {
+                var e = assertThrows(DataIntegrityViolationException.class,
+                        () -> query(connection, sql, "confidential"));
+                assertFalse(e.getMessage().contains("confidential"), e.getMessage());
+            }
+        }
+    }
+
+    @Test
     void translatesErrorsAndContinues() {
         jdbc.update("INSERT INTO item (name) VALUES ('e')");
         try (var connection = connect("")) {

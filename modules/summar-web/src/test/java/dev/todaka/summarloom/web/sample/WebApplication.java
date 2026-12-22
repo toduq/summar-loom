@@ -128,6 +128,15 @@ public class WebApplication {
             throw new IllegalStateException("late");
         }
 
+        @GetMapping("/fail-with-headers")
+        void failWithHeaders(HttpServerResponse response) throws Exception {
+            response.setHeader("X-Controller", "partial");
+            response.setHeader("X-Filter", "overwritten");
+            response.getHeaders().setContentLength(1000);
+            response.getOutputStream().write("partial".getBytes());
+            throw new IllegalStateException("failed");
+        }
+
         @GetMapping("/fail/{kind}")
         String fail(@PathVariable String kind) throws Exception {
             throw switch (kind) {
@@ -159,11 +168,19 @@ public class WebApplication {
         @Override
         public void doFilter(HttpServerRequest request, HttpServerResponse response, FilterChain chain)
                 throws Exception {
+            response.setHeader("X-Filter", "yes");
+            response.addCookie(ResponseCookie.from("a", "1").build());
+            response.addCookie(ResponseCookie.from("b", "2").build());
+            response.getHeaders().setContentLength(1000);
             if ("no".equals(request.getHeader("X-Allowed"))) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
             }
             request.setAttribute("filtered", "yes");
+            response.getHeaders().remove(HttpHeaders.CONTENT_LENGTH);
             chain.doFilter(request, response);
+            if ("late".equals(request.getHeader("X-Allowed"))) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
         }
     }
 

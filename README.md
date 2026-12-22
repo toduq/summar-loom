@@ -307,6 +307,7 @@ These simplifications are deliberate:
 - YAML is limited to what configuration files need. Anchors, tags, and flow maps are rejected with an error instead of being misread.
 - Request bodies have a size limit by default, and paths containing encoded slashes or `..` are rejected.
 - A returned `String` is sent as `text/plain` unless `produces` says otherwise, whatever the client accepts.
+- In error responses, headers set by filters and interceptors are kept. Those set by the controller that failed are dropped.
 - JSON numbers with a fraction are not silently truncated to integers.
 - There is no view rendering, so `@Controller` methods need `@ResponseBody` or `ResponseEntity`.
 - `@Transactional` also applies when a method is called by another one of the same object. If it cannot take effect, for example on a private method or a bean created by a `@Bean` method, the application does not start.
