@@ -6,10 +6,13 @@ import dev.todaka.summarloom.context.ApplicationContext;
 import dev.todaka.summarloom.context.SummarApplication;
 import dev.todaka.summarloom.json.JsonMapper;
 import dev.todaka.summarloom.web.sample.WebApplication;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.List;
@@ -196,5 +199,28 @@ class WebApplicationTest {
             assertTrue(secureClient.send(HttpRequest.newBuilder(URI.create(base + "/fail/status")).build(),
                     HttpResponse.BodyHandlers.ofString()).body().contains("\"message\":\"it is gone\""));
         }
+    }
+
+    @Test
+    void clearsTheLogContextAfterEachRequest() throws Exception {
+        assertEquals("{requestId=r-1}", get("/log-context", "X-Request-Id", "r-1").body());
+        // Without a value of its own, on the same connection
+        assertEquals("{}", get("/log-context").body());
+    }
+
+    @Test
+    void logsFailuresWithTheRequest() throws Exception {
+        var output = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        System.setOut(new PrintStream(output, false, StandardCharsets.UTF_8));
+        try {
+            assertEquals(500, get("/fail/other", "X-Request-Id", "failing").statusCode());
+            assertThrows(java.io.IOException.class, () -> get("/fail-late", "X-Request-Id", "late"));
+        } finally {
+            System.setOut(original);
+        }
+        String log = output.toString(StandardCharsets.UTF_8);
+        assertTrue(log.contains("Request GET /fail/other failed requestId=failing\n"), log);
+        assertTrue(log.contains("Request handler failed requestId=late\n"), log);
     }
 }

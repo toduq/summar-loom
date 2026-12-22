@@ -3,6 +3,7 @@ package dev.todaka.summarloom.web.sample;
 import dev.todaka.summarloom.context.*;
 import dev.todaka.summarloom.http.*;
 import dev.todaka.summarloom.http.server.*;
+import dev.todaka.summarloom.logging.MDC;
 import dev.todaka.summarloom.web.*;
 import dev.todaka.summarloom.web.validation.*;
 import java.net.URI;
@@ -115,6 +116,18 @@ public class WebApplication {
             response.getOutputStream().write("raw".getBytes());
         }
 
+        @GetMapping("/log-context")
+        String logContext() {
+            return MDC.getCopyOfContextMap().toString();
+        }
+
+        @GetMapping("/fail-late")
+        void failLate(HttpServerResponse response) throws Exception {
+            response.getOutputStream().write(new byte[100_000]);
+            response.getOutputStream().flush();
+            throw new IllegalStateException("late");
+        }
+
         @GetMapping("/fail/{kind}")
         String fail(@PathVariable String kind) throws Exception {
             throw switch (kind) {
@@ -165,6 +178,14 @@ public class WebApplication {
                     return true;
                 }
             }).addPathPatterns("/users/**").excludePathPatterns("/users/me");
+            registry.addInterceptor(new HandlerInterceptor() {
+                @Override
+                public boolean preHandle(HttpServerRequest request, HttpServerResponse response, HandlerMethod handler) {
+                    // Not removed, because the server does that
+                    MDC.put("requestId", request.getHeader("X-Request-Id"));
+                    return true;
+                }
+            }).addPathPatterns("/**");
         }
     }
 }

@@ -7,6 +7,7 @@ import dev.todaka.summarloom.http.HttpProtocolException;
 import dev.todaka.summarloom.http.HttpStatus;
 import dev.todaka.summarloom.http.codec.Http1Codec;
 import dev.todaka.summarloom.http.codec.RequestHead;
+import dev.todaka.summarloom.logging.MDC;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
@@ -131,6 +132,9 @@ final class ServerConnection implements Runnable {
                 throw new IOException("Handler failed after the response was committed", e);
             }
             respondWithError(response, status);
+        } finally {
+            // The thread also serves the next request, which must not be logged with attributes of this one
+            MDC.clear();
         }
     }
 

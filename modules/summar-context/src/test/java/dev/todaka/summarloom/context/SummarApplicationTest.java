@@ -6,6 +6,8 @@ import dev.todaka.summarloom.context.sample.SampleApplication;
 import dev.todaka.summarloom.context.sample.SampleApplication.*;
 import dev.todaka.summarloom.context.sample.TestAutoConfiguration;
 import dev.todaka.summarloom.context.sample.sub.NestedComponent;
+import dev.todaka.summarloom.logging.Level;
+import dev.todaka.summarloom.logging.LoggerFactory;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -164,5 +166,21 @@ class SummarApplicationTest {
     void rejectsFinalConfigurationClasses() {
         assertTrue(assertThrows(BeansException.class, () -> SummarApplication.run(Final.class))
                 .getMessage().contains("must not be final"));
+    }
+
+    @Test
+    void configuresLogging() {
+        var log = LoggerFactory.getLogger("com.example.shop.Cart");
+        try (var _ = SummarApplication.run(SampleApplication.class, "--logging.level.root=warn",
+                "--logging.level.com.example=debug", "--logging.structured.format.console=ecs")) {
+            assertTrue(log.isEnabled(Level.DEBUG));
+            assertFalse(LoggerFactory.getLogger("org.example").isEnabled(Level.INFO));
+        }
+        assertThrows(BindException.class,
+                () -> SummarApplication.run(SampleApplication.class, "--logging.level.root=loud"));
+        try (var _ = SummarApplication.run(SampleApplication.class)) {
+            assertFalse(log.isEnabled(Level.DEBUG));
+            assertTrue(log.isEnabled(Level.INFO));
+        }
     }
 }

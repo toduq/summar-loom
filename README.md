@@ -111,10 +111,63 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Controllers | `@RestController`, `@RequestMapping` and its shortcuts, `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@CookieValue`, `@RequestBody`, `@ModelAttribute`, `ResponseEntity`, `StreamingResponseBody` |
 | Errors | `@ExceptionHandler`, `@RestControllerAdvice`, `@ResponseStatus`, `ResponseStatusException`, the JSON error format of Spring Boot |
 | Validation | `@Valid` with `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size`, `@Min`, `@Max`, `@Positive`, `@PositiveOrZero`, `@Email`, `@Pattern`, also directly on parameters |
+| Logging | `Logger` with levels, lazy messages, and attributes; `MDC`; text or JSON output |
 | Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer`, `MethodInterceptor` for beans |
 | SQL | `JdbcClient`, `JdbcTemplate`, `RowMapper`, mapping to records and JavaBeans, streaming, a connection pool, exceptions by cause such as `DuplicateKeyException` |
 | Transactions | `@Transactional` with propagation, isolation, timeout, and rollback rules; `TransactionTemplate` |
 | Redis | `StringRedisTemplate` and `RedisTemplate` for a single server or a cluster; values, hashes, lists, sets, sorted sets, scripts, transactions, pipelines, Pub/Sub |
+
+### Logging
+
+Loggers are part of every application; there is nothing to add:
+
+```java
+private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
+log.info("Order " + id + " accepted");
+log.error("Cannot ship order " + id, exception);
+log.debug(() -> "Order: " + describe(order));    // describe is only called if DEBUG is enabled
+log.atInfo().addKeyValue("orderId", id).addKeyValue("total", 1200).log("Order accepted");
+```
+
+Messages are complete strings, or suppliers for those that are expensive to build. There are no `{}` placeholders. The levels are `TRACE`, `DEBUG`, `INFO`, `WARN`, and `ERROR`.
+
+`MDC` holds attributes of the current thread, which are added to everything it logs:
+
+```java
+try (var _ = MDC.putCloseable("orderId", id)) {
+    log.info("Payment started");
+}
+```
+
+Nothing is added automatically. To identify web requests, set the attributes in a `HandlerInterceptor`:
+
+```java
+public class RequestIdInterceptor implements HandlerInterceptor {
+    @Override
+    public boolean preHandle(HttpServerRequest request, HttpServerResponse response, HandlerMethod handler) {
+        MDC.put("requestId", UUID.randomUUID().toString());
+        MDC.put("requestStartTime", Instant.now().toString());
+        return true;
+    }
+}
+```
+
+There is no need to remove them: the server clears the MDC after each request, once failures have been logged. New threads start with an empty one; pass it on with `MDC.getCopyOfContextMap()` and `MDC.setContextMap()`.
+
+The output is text for people by default. For log collectors, choose JSON with one object per line, in which the attributes are separate members:
+
+```yaml
+logging:
+  level:
+    root: info
+    com.example.shop: debug
+  structured:
+    format:
+      console: ecs    # or logstash
+```
+
+Messages for `System.Logger`, which the JDK and Summar Loom itself use, take the same way. Messages for `java.util.logging` do not.
 
 ### Using PostgreSQL and MySQL
 
@@ -227,6 +280,8 @@ In a cluster:
 | `server.ssl.key-store`, `server.ssl.key-store-password` | — | Enable HTTPS |
 | `server.error.include-message` | `never` | `always` adds exception messages to error responses |
 | `summar.profiles.active` | — | Active profiles |
+| `logging.level.root`, `logging.level.<name>` | `info` | Level of all loggers, or of a package or class; `off` disables them |
+| `logging.structured.format.console` | `text` | `ecs` or `logstash` for JSON |
 | `summar.datasource.url`, `.username`, `.password` | — | The database |
 | `summar.datasource.pool.maximum-pool-size` | `10` | Open connections at once |
 | `summar.datasource.pool.connection-timeout` | `30s` | How long to wait for a connection |
@@ -255,6 +310,8 @@ These simplifications are deliberate:
 - JSON numbers with a fraction are not silently truncated to integers.
 - There is no view rendering, so `@Controller` methods need `@ResponseBody` or `ResponseEntity`.
 - `@Transactional` also applies when a method is called by another one of the same object. If it cannot take effect, for example on a private method or a bean created by a `@Bean` method, the application does not start.
+- Log messages go to the standard output only. There are no files, appenders, or patterns; leave storing and rotating to the environment.
+- If the name of a log attribute is taken by the JSON format, such as `message`, an underscore is appended to it.
 - `Propagation.NESTED`, `@Async`, and `@Scheduled` do not exist yet.
 - Database sessions use UTC. A `LocalDateTime` for a `TIMESTAMP` column is therefore in UTC, whatever the time zone of the machine.
 - Values from the database are never truncated or rounded to fit a type. If the MySQL server sends nothing for five minutes, the statement is stopped (`socketTimeout` in the URL, in milliseconds).
@@ -280,6 +337,7 @@ summar-loom/
 ├── build-logic/                     # Shared build conventions, using Gradle core plugins only
 ├── modules/
 │   ├── summar-core/                 # Connections, connection pool, deadlines, bounded buffers
+│   ├── summar-logging/              # Structured logging, MDC
 │   ├── summar-json/                 # JSON reading and writing, record and JavaBean mapping
 │   ├── summar-http/                 # HTTP types and codec shared by server and client
 │   ├── summar-http-server/          # HTTP server
@@ -338,6 +396,8 @@ graph TD
   http --> core[summar-core]
   json --> core
   context --> core
+  context --> logging[summar-logging]
+  server --> logging
 
   classDef planned stroke-dasharray: 5 5
   class client,es planned
@@ -346,6 +406,7 @@ graph TD
 These boundaries must hold:
 
 - Dependencies follow the arrows only, with no cycles.
+- `summar-logging` depends on nothing. Other modules log through `System.Logger`, so that those below `summar-context` also work without it.
 - `summar-context` knows nothing about the web. Command line applications can use it on its own.
 - Libraries contribute beans through the `AutoConfiguration` service, and applications can replace them with their own beans.
 - `summar-web` and the database drivers do not depend on each other.
@@ -371,7 +432,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | HTTP server | HTTP/1.1, TLS, keep-alive, streaming, graceful shutdown | Multipart, SSE | HTTP/2, WebSocket |
 | JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
 | Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
-| Application | Dependency injection, configuration, lifecycle, events | `@Scheduled`, `@Async`, structured logging, metrics, trace context, health checks | OTLP export |
+| Application | Dependency injection, configuration, lifecycle, events, structured logging | `@Scheduled`, `@Async`, metrics, trace context, health checks | OTLP export |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
 | PostgreSQL | Protocol 3.0, TLS, SCRAM-SHA-256 with channel binding, prepared statements, arrays, streaming, cancellation on timeout | — | `COPY`, `LISTEN/NOTIFY`, pipelining |
 | SQL | Connection pool, templates, transactions | Migrations, savepoints | — |
@@ -387,6 +448,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | Spring MVC + Hibernate Validator | `summar-web` |
 | Tomcat | `summar-http-server` |
 | Jackson | `summar-json` |
+| SLF4J + Logback | `summar-logging` |
 | JdbcTemplate / JdbcClient + HikariCP | `summar-sql` |
 | Connector/J | `summar-mysql` |
 | PostgreSQL JDBC driver | `summar-postgres` |
@@ -582,7 +644,6 @@ After M0 and M2, we will compare the verification effort with the defects it fou
 ## Open questions
 
 - **Reflection:** controllers, beans, and JSON use reflection for now. After measuring it, we may generate code with the Class-File API, which `@Configuration` classes already use.
-- **Logging:** messages go to `System.Logger`, which the JDK routes to `java.util.logging`. Messages can get lost during shutdown, and levels cannot be set in `application.yml` yet.
 - **JDK baseline:** the minimum is Java 25. Whether to raise it will be decided when the next LTS is released.
 
 ## License
