@@ -2,8 +2,10 @@ package dev.todaka.summarloom.http.server;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.net.URI;
@@ -14,16 +16,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.logging.Handler;
-import java.util.logging.Level;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -260,9 +258,17 @@ class HttpServerTest {
         try (var idle = connect(); var busy = connect(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             busy.getOutputStream().write("GET / HTTP/1.1\r\nHost: h\r\n\r\n".getBytes());
             started.await();
-            Future<Boolean> stopped = executor.submit(() -> server.stop(Duration.ofSeconds(10)));
+            var stopper = new AtomicReference<Thread>();
+            Future<Boolean> stopped = executor.submit(() -> {
+                stopper.set(Thread.currentThread());
+                return server.stop(Duration.ofSeconds(10));
+            });
             assertEquals("", readAll(idle.getInputStream()));
-            assertFalse(stopped.isDone());
+            // The connections are told one after the other. The server waits with a timeout only after the last one
+            while (stopper.get().getState() != Thread.State.TIMED_WAITING) {
+                assertFalse(stopped.isDone());
+                Thread.sleep(1);
+            }
             assertThrows(IOException.class, this::connect);
             release.countDown();
             assertEquals("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 4\r\n\r\ndone",
@@ -294,23 +300,9 @@ class HttpServerTest {
     @Test
     void doesNotReportHandlersThatReturnAfterTermination() throws Exception {
         var started = new CountDownLatch(1);
-        var errors = new ConcurrentLinkedQueue<LogRecord>();
-        var log = new Handler() {
-            @Override
-            public void publish(LogRecord entry) {
-                if (entry.getLevel() == Level.SEVERE) {
-                    errors.add(entry);
-                }
-            }
-
-            @Override
-            public void flush() {}
-
-            @Override
-            public void close() {}
-        };
-        var logger = Logger.getLogger(HttpServer.class.getName());
-        logger.addHandler(log);
+        var log = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        System.setOut(new PrintStream(log, false, StandardCharsets.UTF_8));
         try {
             start((_, _) -> {
                 started.countDown();
@@ -327,10 +319,10 @@ class HttpServerTest {
                 // Succeeds once the thread of the connection has ended
                 assertTrue(server.stop(Duration.ofSeconds(5)));
             }
-            assertEquals(List.of(), errors.stream().map(LogRecord::getMessage).toList());
         } finally {
-            logger.removeHandler(log);
+            System.setOut(original);
         }
+        assertFalse(log.toString(StandardCharsets.UTF_8).contains("ERROR"), log.toString(StandardCharsets.UTF_8));
     }
 
     @Test
