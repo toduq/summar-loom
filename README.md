@@ -7,7 +7,7 @@
 Summar Loom offers the annotations, dependency injection, and configuration that Spring Boot developers know, on top of its own implementation: an HTTP server, a JSON library, an HTTP client, and drivers for PostgreSQL, MySQL, Redis, and Elasticsearch, with zero external runtime dependencies. Concurrency and protocol state transitions are specified in [Quint](https://github.com/quint-co/quint), and the implementation is checked against those verified specifications.
 
 > [!IMPORTANT]
-> **This project is at an early stage and not ready for production.** Web applications with JSON APIs and MySQL already work; the other database drivers and the HTTP client do not exist yet. This README doubles as the design document, and marks what is still planned. Nothing has been published to Maven Central so far.
+> **This project is at an early stage and not ready for production.** Web applications with JSON APIs, PostgreSQL, MySQL, and Redis already work; the HTTP client and the Elasticsearch client do not exist yet. This README doubles as the design document, and marks what is still planned. Nothing has been published to Maven Central so far.
 
 ## Quick start
 
@@ -114,15 +114,16 @@ There is prior art, such as [Helidon](https://helidon.io/), which is built on vi
 | Interception | `Filter` beans, `HandlerInterceptor` through `WebMvcConfigurer`, `MethodInterceptor` for beans |
 | SQL | `JdbcClient`, `JdbcTemplate`, `RowMapper`, mapping to records and JavaBeans, streaming, a connection pool, exceptions by cause such as `DuplicateKeyException` |
 | Transactions | `@Transactional` with propagation, isolation, timeout, and rollback rules; `TransactionTemplate` |
+| Redis | `StringRedisTemplate` and `RedisTemplate` for a single server or a cluster; values, hashes, lists, sets, sorted sets, scripts, transactions, pipelines, Pub/Sub |
 
-### Using MySQL
+### Using PostgreSQL and MySQL
 
-Add the module `summar-mysql` and configure the database:
+Add the module `summar-postgres` or `summar-mysql` and configure the database:
 
 ```yaml
 summar:
   datasource:
-    url: jdbc:mysql://localhost:3306/shop
+    url: jdbc:postgresql://localhost:5432/shop    # or jdbc:mysql://localhost:3306/shop
     username: shop
     password: ${DB_PASSWORD}
 ```
@@ -149,9 +150,66 @@ public class TodoRepository {
 }
 ```
 
-`JdbcClient` and `JdbcTemplate` keep their familiar names, and URLs start with `jdbc:mysql:` as usual, but nothing uses JDBC. The driver supports MySQL 8.4 and 9.7, the current LTS releases.
+`JdbcClient` and `JdbcTemplate` keep their familiar names, and URLs start with `jdbc:postgresql:` or `jdbc:mysql:` as usual, but nothing uses JDBC. The drivers are tested with PostgreSQL 15 and 19 and with MySQL 8.4 and 9.7.
 
-By default, the driver encrypts connections and verifies the certificate and name of the server; servers on the same machine are exempt from the verification. For a private authority, add `?trustCertificateKeyStoreType=PEM&trustCertificateKeyStoreUrl=/path/to/ca.pem` to the URL. `sslMode` accepts the same values as in Connector/J. Unknown URL parameters are errors.
+By default, the drivers encrypt connections and verify the certificate and name of the server; servers on the same machine are exempt from the verification. Unknown URL parameters are errors.
+
+- **PostgreSQL:** For a private authority, add `?sslrootcert=/path/to/ca.pem` to the URL. `sslmode` accepts the usual values.
+- **MySQL:** For a private authority, add `?trustCertificateKeyStoreType=PEM&trustCertificateKeyStoreUrl=/path/to/ca.pem`. `sslMode` accepts the same values as in Connector/J.
+
+In PostgreSQL, a string can stand for a value of any type, such as `jsonb`, `uuid`, or an enum, and Java arrays work as parameters: `WHERE id = ANY(:ids)`. Write `??` for operators that contain a question mark.
+
+### Using Redis
+
+Add the module `summar-redis`. Configure a single server:
+
+```yaml
+summar:
+  data:
+    redis:
+      url: rediss://app:${REDIS_PASSWORD}@redis.example.com:6379    # redis:// does not encrypt
+```
+
+or a cluster, of which a few nodes are enough:
+
+```yaml
+summar:
+  data:
+    redis:
+      cluster:
+        nodes: redis-1.example.com:6379, redis-2.example.com:6379
+      password: ${REDIS_PASSWORD}
+      ssl:
+        enabled: true
+```
+
+```java
+@Service
+public class PageService {
+
+    private final StringRedisTemplate redis;
+
+    public PageService(StringRedisTemplate redis) {
+        this.redis = redis;
+    }
+
+    public long countView(String page) {
+        return redis.opsForValue().increment("views:" + page);
+    }
+
+    public void cache(String page, String content) {
+        redis.opsForValue().set("content:" + page, content, Duration.ofMinutes(10));
+    }
+}
+```
+
+The methods are named as in Spring Data Redis. To store objects as JSON, declare a template with a fixed type, such as `new RedisTemplate<>(factory, RedisSerializer.string(), RedisSerializer.json(User.class))`. A `RedisMessageListenerContainer` receives messages, and connects again when the connection is lost. The client uses RESP3 and is tested with Redis 7.2 and 8.12.
+
+In a cluster:
+
+- Commands go to the master that owns the keys. When slots move or a replica takes over, the client follows and tries again, but only if the command has certainly not run. If the connection is lost while waiting for a reply, you get an exception instead of a possible repetition.
+- `delete`, `unlink`, `countExistingKeys`, `multiGet`, and `multiSet` accept keys of different slots and are then not atomic. Everything else that uses several keys, including transactions, needs keys of one slot: give them a common part in braces, such as `{user:1}:name` and `{user:1}:email`.
+- Replicas are never read, because their data can be outdated.
 
 ### Settings
 
@@ -174,6 +232,16 @@ By default, the driver encrypts connections and verifies the certificate and nam
 | `summar.datasource.pool.connection-timeout` | `30s` | How long to wait for a connection |
 | `summar.datasource.pool.idle-timeout`, `.max-lifetime` | `10m`, `30m` | When to close connections |
 | `summar.jdbc.template.query-timeout` | — | Time limit for each statement |
+| `summar.data.redis.url` | — | `redis://user:password@host:port/database`, or `rediss://` for TLS |
+| `summar.data.redis.host`, `.port`, `.database` | `localhost`, `6379`, `0` | The server, if there is no URL |
+| `summar.data.redis.username`, `.password`, `.client-name` | — | Credentials, and a name shown by the server |
+| `summar.data.redis.cluster.nodes` | — | Some nodes of a cluster |
+| `summar.data.redis.cluster.max-redirects` | `5` | How often to try again while the cluster changes |
+| `summar.data.redis.timeout`, `.connect-timeout` | `60s`, `10s` | Limits for each command, and for connecting |
+| `summar.data.redis.ssl.enabled` | `false` | Use TLS |
+| `summar.data.redis.ssl.ca-certificate` | that of Java | PEM file with trusted authorities |
+| `summar.data.redis.ssl.verify-mode` | `full` | `ca` ignores the name of the server; `none` only encrypts |
+| `summar.data.redis.pool.max-active`, `.max-wait` | `8`, `30s` | Connections for each server, and how long to wait for one |
 
 ### Differences from Spring Boot
 
@@ -191,6 +259,10 @@ These simplifications are deliberate:
 - Database sessions use UTC. A `LocalDateTime` for a `TIMESTAMP` column is therefore in UTC, whatever the time zone of the machine.
 - Values from the database are never truncated or rounded to fit a type. If the MySQL server sends nothing for five minutes, the statement is stopped (`socketTimeout` in the URL, in milliseconds).
 - After a deadlock, MySQL has rolled back the transaction. Continuing it is an error, instead of committing only the remaining statements.
+- After an error, PostgreSQL ignores the rest of the transaction. Committing it is an error, instead of a silent rollback.
+- PostgreSQL statements are always prepared, so a string can contain only one statement.
+- `RedisTemplate` has no default serializer, because Java serialization is unsafe. In a pipeline or transaction, use the parameter of the callback instead of the template.
+- Redis transactions are sent as a whole when `exec()` is called. If a watched key has changed, `exec()` returns an empty list.
 
 ## Project structure
 
@@ -207,25 +279,27 @@ summar-loom/
 │   └── verification-metadata.xml    # Checksums of everything the build downloads
 ├── build-logic/                     # Shared build conventions, using Gradle core plugins only
 ├── modules/
-│   ├── summar-core/                 # Connections, deadlines, bounded buffers, generic types
+│   ├── summar-core/                 # Connections, connection pool, deadlines, bounded buffers
 │   ├── summar-json/                 # JSON reading and writing, record and JavaBean mapping
 │   ├── summar-http/                 # HTTP types and codec shared by server and client
 │   ├── summar-http-server/          # HTTP server
 │   ├── summar-context/              # Dependency injection, configuration, application startup
 │   ├── summar-web/                  # Controllers, validation, web server auto-configuration
 │   ├── summar-http-client/        ○ # HTTP client
-│   ├── summar-sql/                  # Connection pool, templates, transactions
-│   ├── summar-postgres/           ○ # PostgreSQL driver
+│   ├── summar-sql/                  # Templates, transactions
+│   ├── summar-postgres/             # PostgreSQL driver
 │   ├── summar-mysql/                # MySQL driver
-│   ├── summar-redis/              ○ # Redis driver
+│   ├── summar-redis/                # Redis client for single servers and clusters
 │   ├── summar-elasticsearch/      ○ # Elasticsearch client
 │   ├── summar-actuator/           ○ # Health checks, metrics
 │   ├── summar-test/               ○ # Testing support for applications
 │   └── summar-bom/                ○ # Aligns the versions of all modules
 ├── specs/                           # Quint specifications, grouped by area
 │   ├── http/http1.qnt
-│   ├── sql/pool.qnt
+│   ├── core/pool.qnt
 │   ├── mysql/session.qnt
+│   ├── postgres/session.qnt
+│   ├── redis/session.qnt, cluster.qnt
 │   ├── verify.sh                    # Verifies all specifications
 │   └── generate-traces.sh           # Regenerates the traces for the conformance tests
 ├── verification/                  ○ # Fuzzing, tests against real servers, benchmarks
@@ -258,13 +332,14 @@ graph TD
   pg[summar-postgres] --> sql[summar-sql]
   my[summar-mysql] --> sql
   sql --> context
-  redis[summar-redis] --> core[summar-core]
-  http --> core
+  redis[summar-redis] --> context
+  redis --> json
+  http --> core[summar-core]
   json --> core
   context --> core
 
   classDef planned stroke-dasharray: 5 5
-  class client,es,pg,redis planned
+  class client,es planned
 ```
 
 These boundaries must hold:
@@ -273,7 +348,7 @@ These boundaries must hold:
 - `summar-context` knows nothing about the web. Command line applications can use it on its own.
 - Libraries contribute beans through the `AutoConfiguration` service, and applications can replace them with their own beans.
 - `summar-web` and the database drivers do not depend on each other.
-- `summar-sql` contains only what databases genuinely share. Features such as `COPY` and `LISTEN/NOTIFY` are exposed by the driver itself, not reduced to a lowest common denominator.
+- `summar-sql` contains only what databases genuinely share. Features such as `COPY` and `LISTEN/NOTIFY` will be exposed by the driver itself, not reduced to a lowest common denominator.
 - Internal packages are never exported, except to other Summar Loom modules by name.
 
 Protocol implementations have three layers: a **codec** (bytes to and from messages), a **state machine** (transitions with no I/O), and a **transport** (sockets and deadlines). Codecs are verified by fuzzing, state machines against Quint, and transports with real servers. This separation is what makes the verification strategy work.
@@ -284,7 +359,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 - Only plugins bundled with Gradle are allowed, such as `java-library`, `java-platform`, `maven-publish`, and `signing`. The Groovy DSL is chosen because the `kotlin-dsl` plugin has to be downloaded separately.
 - The Gradle distribution is pinned by checksum in the wrapper configuration, and test libraries are pinned through dependency verification.
 - Artifacts will be published in Maven format, so both Maven and Gradle projects can use them.
-- `./gradlew build` compiles everything, runs all tests, and checks the dependencies. It requires JDK 25. The tests that need a MySQL server are skipped unless `SUMMAR_MYSQL_TEST_URL` is set; see `MySqlIntegrationTest`. CI runs them for every supported version.
+- `./gradlew build` compiles everything, runs all tests, and checks the dependencies. It requires JDK 25. The tests that need a database are skipped unless environment variables such as `SUMMAR_POSTGRES_TEST_URL` are set; see `PostgresIntegrationTest`, `MySqlIntegrationTest`, and `RedisOperationsTest`. CI runs them with the oldest and the newest supported version of each database.
 
 ## Scope
 
@@ -297,10 +372,10 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
 | Application | Dependency injection, configuration, lifecycle, events | `@Scheduled`, `@Async`, structured logging, metrics, trace context, health checks | OTLP export |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
-| PostgreSQL | — | Protocol 3.0, TLS, SCRAM-SHA-256, extended queries, prepared statements, cursors, cancellation | `COPY`, `LISTEN/NOTIFY`, pipelining |
+| PostgreSQL | Protocol 3.0, TLS, SCRAM-SHA-256 with channel binding, prepared statements, arrays, streaming, cancellation on timeout | — | `COPY`, `LISTEN/NOTIFY`, pipelining |
 | SQL | Connection pool, templates, transactions | Migrations, savepoints | — |
 | MySQL | Protocol 4.1, TLS, `caching_sha2_password`, prepared statements, streaming, stopping statements on timeout | — | Multiple result sets, compression |
-| Redis | — | RESP2 / RESP3, TLS, ACL authentication, pipelining, `MULTI`, Lua, Pub/Sub | Cluster, Sentinel, Streams |
+| Redis | RESP3, TLS, ACL authentication, cluster, pipelining, `MULTI` and `WATCH`, Lua, Pub/Sub | — | Sentinel, Streams, reading from replicas, sharded Pub/Sub |
 | Elasticsearch | — | Document CRUD, search, bulk, PIT, API key authentication, multiple nodes | Typed Query DSL |
 
 ### Coming from Spring Boot
@@ -313,8 +388,9 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | Jackson | `summar-json` |
 | JdbcTemplate / JdbcClient + HikariCP | `summar-sql` |
 | Connector/J | `summar-mysql` |
-| PostgreSQL JDBC driver | `summar-postgres` (planned) |
-| Spring Data Redis / Elasticsearch | `summar-redis` / `summar-elasticsearch` (planned) |
+| PostgreSQL JDBC driver | `summar-postgres` |
+| Spring Data Redis + Lettuce | `summar-redis` |
+| Spring Data Elasticsearch | `summar-elasticsearch` (planned) |
 | RestClient | `summar-http-client` (planned) |
 | Flyway / Liquibase | Migrations in `summar-sql` (planned) |
 | Actuator | `summar-actuator` (planned) |
@@ -355,7 +431,8 @@ A stable release requires every safety property to reach L3 or higher and the co
 | PostgreSQL / MySQL session | A response never reaches the wrong query. After an error, the session resynchronizes or is discarded. Required TLS never falls back to plaintext |
 | Transactions | A connection with an open transaction is never returned to the pool. An unknown commit outcome is never treated as success or failure |
 | PostgreSQL cancellation | A late cancellation never stops the next user's query |
-| Redis pipeline | Responses match the order of requests. Push notifications are never mistaken for ordinary responses |
+| Redis session | Responses match the order of requests. Push notifications are never mistaken for ordinary responses. A connection that still watches keys is never reused |
+| Redis cluster | No command runs twice, or on a node that does not have the key. The result reported to the caller is the truth, or says that it is unknown |
 | HTTP/1.1 connection | A leftover body is never parsed as the next request. Each request gets exactly one final response, unless the connection closes |
 | HTTP client / Elasticsearch | Non-idempotent requests that may have been processed are never retried automatically |
 | Shutdown | After new work stops being accepted, dependencies stay open until in-flight work finishes or the deadline passes |
@@ -365,10 +442,13 @@ A stable release requires every safety property to reach L3 or higher and the co
 | Specification | Level | Implementation |
 |---|---|---|
 | [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState` |
-| [`specs/sql/pool.qnt`](specs/sql/pool.qnt) | L3, for 2 connections and 4 tasks | `PoolState` |
+| [`specs/core/pool.qnt`](specs/core/pool.qnt) | L3, for 2 connections and 4 tasks | `PoolState` |
 | [`specs/mysql/session.qnt`](specs/mysql/session.qnt) | L3 | `SessionState` |
+| [`specs/postgres/session.qnt`](specs/postgres/session.qnt) | L3 | `SessionState` |
+| [`specs/redis/session.qnt`](specs/redis/session.qnt) | L3 | `SessionState` |
+| [`specs/redis/cluster.qnt`](specs/redis/cluster.qnt) | L3, for 3 nodes and 5 redirects | `Redirects` |
 
-Every build replays 100 traces of each specification against the implementation. That waiting tasks are eventually served is not verified yet; the pool specification shows only that nobody waits while a connection is available.
+Every build replays 100 traces of each specification against the implementation. That waiting tasks are eventually served is not verified yet; the pool specification shows only that nobody waits while a connection is available. The cluster specification assumes that a slot begins to move at most once while a command is running; with more moves, the protocol of Redis itself allows a command to reach a node that has given the key away.
 
 The other specifications are written together with their modules. CI verifies the specifications and checks that the traces are up to date. To do the same locally after changing a specification, run this with Node.js and Java installed:
 
@@ -458,6 +538,8 @@ If you remove the `not(c.in(dirty))` condition from `release`, Quint reports a c
 - Ambiguous HTTP messages, such as those with both `Content-Length` and `Transfer-Encoding`, are rejected rather than guessed at.
 - Headers, bodies, JSON depth, and database message lengths are limited. Memory is never allocated on the strength of a declared length alone.
 - MySQL `LOCAL INFILE` requests are refused.
+- With SCRAM, PostgreSQL servers must prove that they know the password too. A plaintext password is never sent without TLS.
+- A warning is logged if a Redis password is sent to another machine without TLS.
 - Java serialization is not used, and JSON input can never select arbitrary classes to instantiate.
 - Credentials and bind values never appear in logs or exception messages.
 - Before the first stable release, we will set up private vulnerability reporting, a supported-versions policy, and an advisory process.
@@ -486,11 +568,11 @@ The order reflects dependencies and risk. We first build a complete slice throug
 |---|---|---|
 | M0 Foundation | Build, CI, dependency checks, trace replay, connection pool specification and implementation (done) | CI runs the full path from specification to implementation |
 | M1 Minimal web | core, json, HTTP/1.1 server, context, web (done) | A sample JSON API runs and shuts down safely |
-| M2 PostgreSQL | sql and `@Transactional` (done), postgres, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
+| M2 PostgreSQL | sql and `@Transactional` (done), postgres (done), migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
 | M3 HTTP client | http-client, elasticsearch | Retry and node failure tests pass |
-| M4 More data stores | mysql (done), redis | Integration tests pass for all supported versions |
+| M4 More data stores | mysql and redis (done) | Integration tests pass for all supported versions |
 | M5 Stabilization | Remaining web features, security review, performance, API cleanup, documentation | The verification requirements for a stable release are met |
-| Later | HTTP/2, WebSocket, OIDC, Redis Cluster, and more | — |
+| Later | HTTP/2, WebSocket, OIDC, and more | — |
 
 After M0 and M2, we will compare the verification effort with the defects it found and decide whether to continue or adjust the approach.
 
