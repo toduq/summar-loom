@@ -5,7 +5,8 @@ import java.util.Set;
 
 /**
  * Data of one client that lasts for several requests. Controller methods can take it as a parameter,
- * which creates a session if there is none.
+ * which creates a session if there is none, before the method runs. To create one only after a
+ * successful login, use {@link #getSession} instead.
  *
  * <p>Attributes are stored as JSON, wherever the sessions are kept. {@link #getAttribute} therefore
  * needs the type and returns a new object each time; changing that object has no effect until it is

@@ -267,12 +267,13 @@ In a cluster:
 
 ### Using sessions
 
-A controller method with an `HttpSession` parameter gets the session of the client, which is created if there is none:
+`HttpSession.getSession(request)` returns the session of the client, and creates one if there is none. So does a parameter of the type `HttpSession`:
 
 ```java
 @PostMapping("/login")
-public void login(@Valid @RequestBody Credentials credentials, HttpSession session) {
+public void login(@Valid @RequestBody Credentials credentials, HttpServerRequest request) {
     Account account = accounts.authenticate(credentials);
+    HttpSession session = HttpSession.getSession(request);
     session.changeSessionId();    // A cookie known before the login must not become valid
     session.setAttribute("userId", account.id());
 }
@@ -282,6 +283,8 @@ public void logout(HttpSession session) {
     session.invalidate();
 }
 ```
+
+A parameter would be created before the method checks the password. Avoid that where anyone can send requests, because failed logins would then fill the memory with sessions.
 
 To protect paths and to pass the user on, combine it with an interceptor and an argument resolver:
 
