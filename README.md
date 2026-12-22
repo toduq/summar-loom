@@ -1,5 +1,7 @@
 # Summar Loom
 
+[![CI](https://github.com/toduq/summar-loom/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/toduq/summar-loom/actions/workflows/ci.yml)
+
 **The Spring Boot programming model on nothing but the JDK, built for virtual threads.**
 
 Summar Loom offers the annotations, dependency injection, and configuration that Spring Boot developers know, on top of its own implementation: an HTTP server, a JSON library, an HTTP client, and drivers for PostgreSQL, MySQL, Redis, and Elasticsearch, with zero external runtime dependencies. Concurrency and protocol state transitions are specified in [Quint](https://github.com/quint-co/quint), and the implementation is checked against those verified specifications.
@@ -175,6 +177,7 @@ summar-loom/
 │   └── summar-bom/                ○ # Aligns the versions of all modules
 ├── specs/                           # Quint specifications, grouped by area
 │   ├── http/http1.qnt
+│   ├── verify.sh                    # Verifies all specifications
 │   └── generate-traces.sh           # Regenerates the traces for the conformance tests
 ├── verification/                  ○ # Fuzzing, tests against real servers, benchmarks
 ├── examples/
@@ -311,10 +314,10 @@ A stable release requires every safety property to reach L3 or higher and the co
 |---|---|---|
 | [`specs/http/http1.qnt`](specs/http/http1.qnt) | L3 | `Http1ConnectionState`, checked by replaying 100 traces on every build |
 
-The other specifications are written together with their modules. Specifications are not verified automatically yet; until there is a CI job, run this after changing one:
+The other specifications are written together with their modules. CI verifies the specifications and checks that the traces are up to date. To do the same locally after changing a specification, run this with Node.js and Java installed:
 
 ```sh
-npx @informalsystems/quint@0.35.0 verify specs/http/http1.qnt --inductive-invariant=inductive --invariant=safety
+./specs/verify.sh
 ./specs/generate-traces.sh
 ```
 
@@ -425,7 +428,7 @@ The order reflects dependencies and risk. We first build a complete slice throug
 
 | Milestone | Contents | Done when |
 |---|---|---|
-| M0 Foundation | Build, dependency checks, trace replay (done); CI, connection pool specification and implementation | CI runs the full path from specification to implementation |
+| M0 Foundation | Build, CI, dependency checks, trace replay (done); connection pool specification and implementation | CI runs the full path from specification to implementation |
 | M1 Minimal web | core, json, HTTP/1.1 server, context, web (done) | A sample JSON API runs and shuts down safely |
 | M2 PostgreSQL | sql, postgres, `@Transactional`, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
 | M3 HTTP client | http-client, elasticsearch | Retry and node failure tests pass |
