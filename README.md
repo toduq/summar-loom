@@ -1,56 +1,56 @@
 # Summar Loom
 
-**JDKだけで動く、virtual thread前提のJava Webフレームワーク。**
+**A Java web framework that runs on nothing but the JDK, built for virtual threads.**
 
-HTTPサーバー、JSON、PostgreSQL / MySQL / Redis / Elasticsearchのドライバ、HTTPクライアントまでを自前で実装し、実行時の外部依存をゼロにします。並行処理とプロトコルの状態遷移は[Quint](https://github.com/quint-co/quint)で仕様化し、検証した仕様と実装を突き合わせながら開発します。
+Summar Loom implements its own HTTP server, JSON library, HTTP client, and drivers for PostgreSQL, MySQL, Redis, and Elasticsearch, with zero external runtime dependencies. Concurrency and protocol state transitions are specified in [Quint](https://github.com/quint-co/quint), and the implementation is checked against those verified specifications.
 
 > [!IMPORTANT]
-> **現在は設計段階で、動くコードはまだありません。** このREADMEは設計書を兼ねており、以下のAPI、モジュール、コマンドは特記がない限り「これから作るもの」です。
+> **This project is in the design phase. There is no working code yet.** This README doubles as the design document: unless noted otherwise, the APIs, modules, and commands below are planned, not available.
 
-## なぜ作るのか
+## Why
 
-Spring BootはJavaのWeb開発の事実上の標準ですが、小さなアプリケーションでも多数の推移的依存を抱えます。その結果、使っていない機能の脆弱性でも調査、更新、再テスト、リリースに追われます。
+Spring Boot is the de facto standard for web development in Java, but even a small application pulls in a large set of transitive dependencies. Teams end up investigating, upgrading, retesting, and releasing for vulnerabilities in features they never use.
 
-Summar Loomは、よく使う機能に絞って1つのリポジトリで実装し、更新対象を **JDKとSummar Loomの2つ** に減らします。
+Summar Loom focuses on commonly used features and implements them in a single repository, reducing what you need to keep up to date to **two things: the JDK and Summar Loom**.
 
-### トレードオフ
+### Trade-offs
 
-依存をなくしても、脆弱性そのものがなくなるわけではありません。広く使われているライブラリの実績を手放し、責任を自分たちで引き受けることになります。未発見の脆弱性はCVEスキャナにも出ません。そのため、次の3つを設計の前提にします。
+Removing dependencies does not remove vulnerabilities. We give up the track record of widely used libraries and take on that responsibility ourselves, and CVE scanners will not report flaws nobody has discovered yet. Three rules follow from this:
 
-- **小さく保つ。** 機能の網羅より、読み切れるコード量を優先する
-- **暗号は作らない。** TLS、ハッシュ、署名、乱数はJDKのJSSE / JCAを使う
-- **検証を開発の中心に置く。** Quint、ファジング、実サーバーでのテストを省略できない工程にする
+- **Stay small.** Prefer a codebase that can be read in full over feature completeness.
+- **Never implement cryptography.** Use the JDK's JSSE and JCA for TLS, hashing, signatures, and random numbers.
+- **Put verification at the center.** Quint, fuzzing, and tests against real servers are mandatory steps.
 
-virtual threadベースの[Helidon](https://helidon.io/)や、依存ゼロの[Minum](https://github.com/byronka/minum)という先行例もあります。Summar Loomの特徴は、DBドライバまで含めて自前で持つことと、形式仕様を開発工程に組み込むことです。
+There is prior art, such as [Helidon](https://helidon.io/), which is built on virtual threads, and [Minum](https://github.com/byronka/minum), which has zero dependencies. Summar Loom differs in owning the stack down to the database drivers and in making formal specifications part of the development process.
 
-## 設計原則
+## Design principles
 
-| 原則 | 内容 |
+| Principle | What it means |
 |---|---|
-| 実行時依存ゼロ | 使うのはJDKのモジュールだけ。`java.sql`（JDBC）と`java.net.http`も使わない |
-| Java 25以上 | JDK 25でpreviewのAPIは使わない。Structured Concurrencyは正式化まで公開APIに出さない |
-| Blocking I/Oのみ | 1タスク = 1 virtual thread。`Future`、コールバック、Reactive APIは公開しない |
-| 明示的に組み立てる | クラスパス走査、アノテーションDI、AOPプロキシ、自動設定は持たない。`main`を読めば構成が分かる |
-| 上限と期限が必須 | すべてのI/Oに期限、すべてのバッファ、キュー、プールに上限を設ける。無制限はデフォルトにしない |
-| 安全側に倒す | 状態が不確かな接続は再利用せず破棄する。結果が不明な処理は成功とも失敗とも偽らない |
+| Zero runtime dependencies | Only JDK modules are used. Even `java.sql` (JDBC) and `java.net.http` are excluded |
+| Java 25 or later | No APIs that are in preview in JDK 25. Structured Concurrency stays out of the public API until it is final |
+| Blocking I/O only | One task, one virtual thread. No `Future`, callback, or reactive APIs are exposed |
+| Explicit wiring | No classpath scanning, annotation-based DI, AOP proxies, or auto-configuration. Read `main` to see how the application is assembled |
+| Mandatory limits and deadlines | Every I/O operation has a deadline; every buffer, queue, and pool has a limit. Nothing is unbounded by default |
+| Fail safe | Connections in an uncertain state are discarded, never reused. An unknown outcome is never reported as success or failure |
 
-「依存ゼロ」は利用者に届く成果物についての約束です。ビルドとテストではMaven、JUnit、Quint、Dockerなどを使いますが、公開するJARとPOMの依存には現れません。
+"Zero dependencies" is a promise about the artifacts users receive. Building and testing use tools such as Gradle, JUnit, Quint, and Docker, but none of them appear as dependencies of the published JARs and metadata.
 
-### やらないこと
+### Non-goals
 
-- Servlet、JDBC、Spring APIとの互換
-- ORM（SQLとrecordのマッピングまでを提供）
-- Reactive / 非同期API
-- Java 24以前のサポート
-- TLSや暗号アルゴリズムの独自実装
-- HTTP/3（JDKに公開のQUIC APIがないため）
+- Compatibility with the Servlet, JDBC, or Spring APIs
+- An ORM (we stop at SQL and record mapping)
+- Reactive or asynchronous APIs
+- Support for Java 24 or earlier
+- Custom implementations of TLS or cryptographic algorithms
+- HTTP/3 (the JDK has no public QUIC API)
 
-## 目指す書き心地
+## What it should feel like
 
 ```java
-import module summar.app;
-import module summar.postgres;
-import module summar.web;
+import module dev.todaka.summarloom.app;
+import module dev.todaka.summarloom.postgres;
+import module dev.todaka.summarloom.web;
 
 record User(long id, String name) {}
 record CreateUser(String name) {}
@@ -78,7 +78,7 @@ void main() {
                 return Response.created("/users/" + user.id(), user);
             });
 
-    // SIGTERM時は、新規受付の停止 → 処理中リクエストの完了待ち → dbのclose の順に終了する
+    // On SIGTERM: stop accepting requests, wait for in-flight requests, then close db
     App.create()
             .manage(db)
             .http(8080, router)
@@ -86,53 +86,66 @@ void main() {
 }
 ```
 
-- 値は常にバインドパラメータとしてSQLと分けて送る。文字列への埋め込みは行わない
-- トランザクションは正常終了でcommit、例外でrollbackする
-- commitの応答前に切断された場合は、専用の`CommitUnknownException`で「結果不明」を伝える
+- Values are always sent as bind parameters, separately from the SQL. They are never interpolated into the statement.
+- A transaction commits when the block returns normally and rolls back when it throws.
+- If the connection drops before the commit is acknowledged, a dedicated `CommitUnknownException` reports that the outcome is unknown.
 
-## プロジェクト構成
+## Project structure
 
-1リポジトリ、1バージョンのMavenマルチモジュール構成です。1つのMavenモジュールが1つのJPMSモジュールに対応し、必要なものだけを選べます。
+Summar Loom is a multi-project Gradle build with one repository and one version. Each project under `modules/` is also one JPMS module, so applications can pick only what they need.
 
 ```text
 summar-loom/
-├── pom.xml
-├── bom/                       # summar-bom: 全モジュールのバージョンを揃える
+├── settings.gradle
+├── gradle/
+│   ├── wrapper/
+│   ├── libs.versions.toml         # Versions of test-only libraries
+│   └── verification-metadata.xml  # Checksums of everything the build downloads
+├── build-logic/                   # Shared build conventions, using Gradle core plugins only
+├── bom/                           # summar-bom: aligns the versions of all modules
 ├── modules/
-│   ├── summar-core/           # 接続、TLS、期限、上限付きバッファ、接続プール、計測の共通API
-│   ├── summar-json/           # JSONの読み書き、recordとのマッピング
-│   ├── summar-http/           # サーバーとクライアントで共有するHTTPの型とcodec
-│   ├── summar-http-server/    # HTTPサーバー
-│   ├── summar-http-client/    # HTTPクライアント
-│   ├── summar-sql/            # Row、recordマッピング、トランザクション、マイグレーション
-│   ├── summar-postgres/       # PostgreSQLドライバ
-│   ├── summar-mysql/          # MySQLドライバ
-│   ├── summar-redis/          # Redisドライバ
-│   ├── summar-elasticsearch/  # Elasticsearchクライアント
-│   ├── summar-web/            # ルーティング、ミドルウェア、入力検証、認証の土台
-│   ├── summar-app/            # 設定、起動と終了、ヘルスチェック
-│   └── summar-test/           # 利用者向けのテスト支援
-├── specs/                     # Quint仕様（モジュールと同じ単位で配置）
-│   ├── core/                  #   pool.qnt, deadline.qnt
-│   ├── http/                  #   http1.qnt, http2.qnt, client_retry.qnt
-│   ├── postgres/              #   session.qnt, cancel.qnt
-│   ├── mysql/                 #   session.qnt
-│   ├── redis/                 #   pipeline.qnt
-│   ├── elasticsearch/         #   retry.qnt
-│   └── app/                   #   shutdown.qnt
-├── verification/              # 公開しない検証用コード
-│   ├── conformance/           #   Quintのトレースを実装上で再生する
-│   ├── fuzz/                  #   パーサのファジングと回帰コーパス
-│   ├── integration/           #   実サーバーを使うテスト
+│   ├── summar-core/               # Connections, TLS, deadlines, bounded buffers, pooling, telemetry API
+│   ├── summar-json/               # JSON reading and writing, record mapping
+│   ├── summar-http/               # HTTP types and codec shared by server and client
+│   ├── summar-http-server/        # HTTP server
+│   ├── summar-http-client/        # HTTP client
+│   ├── summar-sql/                # Rows, record mapping, transactions, migrations
+│   ├── summar-postgres/           # PostgreSQL driver
+│   ├── summar-mysql/              # MySQL driver
+│   ├── summar-redis/              # Redis driver
+│   ├── summar-elasticsearch/      # Elasticsearch client
+│   ├── summar-web/                # Routing, middleware, validation, authentication building blocks
+│   ├── summar-app/                # Configuration, startup and shutdown, health checks
+│   └── summar-test/               # Testing support for applications
+├── specs/                         # Quint specifications, grouped by area
+│   ├── core/                      #   pool.qnt, deadline.qnt
+│   ├── http/                      #   http1.qnt, http2.qnt, client_retry.qnt
+│   ├── postgres/                  #   session.qnt, cancel.qnt
+│   ├── mysql/                     #   session.qnt
+│   ├── redis/                     #   pipeline.qnt
+│   ├── elasticsearch/             #   retry.qnt
+│   └── app/                       #   shutdown.qnt
+├── verification/                  # Verification code, never published
+│   ├── conformance/               #   Replays Quint traces against the implementation
+│   ├── fuzz/                      #   Parser fuzzing and regression corpora
+│   ├── integration/               #   Tests against real servers
 │   └── benchmarks/
-├── examples/                  # サンプルアプリケーション
+├── examples/                      # Sample applications
 └── docs/
-    ├── adr/                   # 設計判断の記録
-    ├── protocols/             # 参照したプロトコル仕様と対応範囲
-    └── assurance.md           # 性質ごとの検証状況
+    ├── adr/                       # Architecture decision records
+    ├── protocols/                 # Protocol references and supported scope
+    └── assurance.md               # Verification status of each property
 ```
 
-### モジュールの依存関係
+### Naming
+
+| Item | Convention | Example |
+|---|---|---|
+| Group ID | `dev.todaka.summarloom` | `dev.todaka.summarloom` |
+| Artifact ID | `summar-<name>` | `summar-http-server` |
+| Package and JPMS module | `dev.todaka.summarloom.<name>` | `dev.todaka.summarloom.http.server` |
+
+### Module dependencies
 
 ```mermaid
 graph TD
@@ -151,100 +164,107 @@ graph TD
   json --> core
 ```
 
-守るべき境界は次のとおりです。
+These boundaries must hold:
 
-- 依存は図の矢印の向きだけとし、循環させない
-- `summar-web`はサーバー実装を知らない。ハンドラはソケットなしでテストできる
-- `summar-web`とDBドライバは互いに依存しない。ドライバは単体でも使える
-- `summar-sql`には共通化できるものだけを置く。`COPY`や`LISTEN/NOTIFY`などの固有機能は各ドライバのAPIとして公開し、最小公倍数に押し込めない
-- 内部パッケージは`exports`しない
+- Dependencies follow the arrows only, with no cycles.
+- `summar-web` knows nothing about the server implementation, so handlers can be tested without sockets.
+- `summar-web` and the database drivers do not depend on each other. Each driver is usable on its own.
+- `summar-sql` contains only what databases genuinely share. Features such as `COPY` and `LISTEN/NOTIFY` are exposed by the driver itself, not reduced to a lowest common denominator.
+- Internal packages are never exported.
 
-各ドライバの内部は、**codec**（バイト列 ⇔ メッセージ）、**state machine**（I/Oを持たない状態遷移）、**transport**（ソケットと期限）の3層に分けます。codecはファジング、state machineはQuintとの突き合わせ、transportは実サーバーでのテストで検証します。この分離が検証方針の土台です。
+Each driver has three layers: a **codec** (bytes to and from messages), a **state machine** (transitions with no I/O), and a **transport** (sockets and deadlines). Codecs are verified by fuzzing, state machines against Quint, and transports with real servers. This separation is what makes the verification strategy work.
 
-## 対応範囲
+### Build
 
-「初期」は最初の安定版まで、「以降」はその後に検討するものです。接続先は、各製品の開発元がサポート中のバージョンを対象とします。
+- Gradle with the Groovy DSL, using a Java 25 toolchain. Shared conventions live in `build-logic/` as precompiled script plugins.
+- Only plugins bundled with Gradle are allowed, such as `java-library`, `java-platform`, `maven-publish`, and `signing`. The Groovy DSL is chosen because the `kotlin-dsl` plugin has to be downloaded separately.
+- The Gradle distribution is pinned by checksum in the wrapper configuration, and test libraries are pinned through dependency verification.
+- Artifacts are published in Maven format, so both Maven and Gradle projects can use them.
 
-| 対象 | 初期 | 以降 |
+## Scope
+
+"Initial" means before the first stable release; "Later" lists candidates for afterwards. For external servers, we target versions still supported by their maintainers.
+
+| Area | Initial | Later |
 |---|---|---|
-| HTTPサーバー | HTTP/1.1、TLS、keep-alive、streaming、multipart、SSE、graceful shutdown | HTTP/2、WebSocket |
-| HTTPクライアント | HTTP/1.1、TLS、接続プール、redirect、proxy、期限、安全な再試行 | HTTP/2 |
-| JSON | RFC 8259、record / sealed interface、streaming、深さとサイズの上限 | JSON Schema |
-| PostgreSQL | Protocol 3.0、TLS、SCRAM-SHA-256、拡張クエリ、prepared statement、cursor、cancel | `COPY`、`LISTEN/NOTIFY`、pipeline |
-| MySQL | Protocol 4.1、TLS、`caching_sha2_password`、prepared statement、streaming | multi result set |
-| Redis | RESP2 / RESP3、TLS、ACL認証、pipeline、`MULTI`、Lua、Pub/Sub | Cluster、Sentinel、Streams |
-| Elasticsearch | document CRUD、search、bulk、PIT、API key認証、複数ノード | 型付きQuery DSL |
-| Web | routing、middleware、入力検証、CORS、CSRF、Cookie、session、静的ファイル | OpenAPI、OIDC / JWT検証 |
-| 運用 | 環境変数とファイルの設定、構造化ログ、metrics、trace context、health check | OTLP出力、定期実行 |
+| HTTP server | HTTP/1.1, TLS, keep-alive, streaming, multipart, SSE, graceful shutdown | HTTP/2, WebSocket |
+| HTTP client | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
+| JSON | RFC 8259, records and sealed interfaces, streaming, depth and size limits | JSON Schema |
+| PostgreSQL | Protocol 3.0, TLS, SCRAM-SHA-256, extended queries, prepared statements, cursors, cancellation | `COPY`, `LISTEN/NOTIFY`, pipelining |
+| MySQL | Protocol 4.1, TLS, `caching_sha2_password`, prepared statements, streaming | Multiple result sets |
+| Redis | RESP2 / RESP3, TLS, ACL authentication, pipelining, `MULTI`, Lua, Pub/Sub | Cluster, Sentinel, Streams |
+| Elasticsearch | Document CRUD, search, bulk, PIT, API key authentication, multiple nodes | Typed Query DSL |
+| Web | Routing, middleware, validation, CORS, CSRF, cookies, sessions, static files | OpenAPI, OIDC / JWT verification |
+| Operations | Environment and file configuration, structured logging, metrics, trace context, health checks | OTLP export, scheduled jobs |
 
-### Spring Bootとの対応
+### Coming from Spring Boot
 
 | Spring Boot | Summar Loom |
 |---|---|
 | Spring MVC + Tomcat | `summar-web` + `summar-http-server` |
 | Jackson | `summar-json` |
-| JdbcTemplate + HikariCP + JDBCドライバ | `summar-postgres` / `summar-mysql`（プール内蔵） |
+| JdbcTemplate + HikariCP + JDBC driver | `summar-postgres` / `summar-mysql` (pool included) |
 | `@Transactional` | `db.transaction(tx -> ...)` |
 | Spring Data Redis / Elasticsearch | `summar-redis` / `summar-elasticsearch` |
 | RestClient | `summar-http-client` |
-| Flyway / Liquibase | `summar-sql`のマイグレーション機能 |
-| DIコンテナ | コンストラクタと`main` |
+| Flyway / Liquibase | Migrations in `summar-sql` |
+| DI container | Constructors and `main` |
 | `application.yml` + Actuator | `summar-app` |
 
-## 並行処理モデル
+## Concurrency model
 
-- **リクエストごとにvirtual threadを1本使う。** virtual thread自体はプールせず、同時処理数と接続数を明示的に制限する
-- **待ち行列も有限にする。** プールが空なら期限まで待ち、待機数の上限を超えたら即座に失敗させる
-- **期限を伝播する。** リクエストの期限を`ScopedValue`で引き継ぎ、DBや外部HTTPの待ち時間を残り時間以内に抑える
-- **キャンセルはinterruptで伝える。** I/O中に中断された接続はプールに戻さない
-- **pinningを避ける。** JDK 24以降、`synchronized`による主なpinningは解消されたが、native呼び出しなどでは残るため、JFRで監視する
+- **One virtual thread per request.** Virtual threads are never pooled. Concurrent work and connections are limited explicitly instead.
+- **Queues are bounded too.** When a pool is exhausted, callers wait until their deadline. Once the waiter limit is reached, further callers fail immediately.
+- **Deadlines propagate.** The request deadline is carried in a `ScopedValue`, so database and outbound HTTP calls cannot outlast the time remaining.
+- **Cancellation uses interruption.** A connection interrupted during I/O never returns to the pool.
+- **Pinning is avoided.** JDK 24 removed most pinning caused by `synchronized`, but cases such as native calls remain, so we monitor for it with JFR.
 
-## Quintによる検証
+## Verification with Quint
 
-### 何を「証明」するのか
+### What is actually proven
 
-QuintはJavaコードそのものではなく、**設計のモデル**を検証します。仕様の検証に通っても、実装にバグがないことの証明にはなりません。本プロジェクトは次の2段階で考えます。
+Quint verifies **a model of the design**, not the Java code. A verified specification does not prove that the implementation is free of bugs. We therefore ask two separate questions:
 
-1. **仕様が正しいか** — 守るべき性質がすべての状態で成り立つことを、モデル検査や証明で確かめる
-2. **実装が仕様に従うか** — Quintが生成した実行トレース（ITF形式）をJavaのstate machineで再生し、各ステップの状態を比較する
+1. **Is the specification right?** Model checking and proofs establish that the required properties hold in the model.
+2. **Does the implementation follow it?** Execution traces generated by Quint (in ITF format) are replayed against the Java state machines, comparing the state at every step.
 
-2はテストであり、証明ではありません。「証明済み」とだけ書かず、性質ごとに次のレベルを`docs/assurance.md`で公開します。
+The second step is testing, not proof. Instead of simply claiming to be "proven", we will publish the assurance level of each property in `docs/assurance.md`:
 
-| レベル | 方法 | 言えること |
+| Level | Method | What it tells you |
 |---|---|---|
-| L1 シミュレーション | `quint run` | ランダムに試した範囲で反例がない |
-| L2 モデル検査 | `quint verify`（TLC / Apalache） | 固定した規模で反例がない。TLCは到達可能な全状態、Apalacheは指定した手数まで |
-| L3 帰納的不変条件 | `quint verify --inductive-invariant` | 固定した規模なら、手数によらず性質が成り立つ |
-| L4 定理証明 | `quint verify --backend veil`（Lean） | 接続数などの規模によらず性質が成り立つ |
+| L1 Simulation | `quint run` | No counterexample was found in randomly sampled executions |
+| L2 Model checking | `quint verify` (TLC / Apalache) | No counterexample exists at a fixed model size: across all reachable states with TLC, or up to a given number of steps with Apalache |
+| L3 Inductive invariant | `quint verify --inductive-invariant` | The property holds at a fixed model size for any number of steps |
+| L4 Theorem proving | `quint verify --backend veil` (Lean) | The property holds for any model size, such as any number of connections |
 
-安定版の条件は、安全性に関わる性質がL3以上で、対応する実装がトレース再生に合格していることとします。L4は接続プールなどの中核から導入します。Veilバックエンドは本プロジェクトでは未評価のため、早期に実用性を確認します。
+A stable release requires every safety property to reach L3 or higher and the corresponding implementation to pass trace replay. L4 will start with core components such as the connection pool. We have not evaluated the Veil backend yet and will assess its practicality early.
 
-### 検証する性質
+### Properties
 
-| 仕様 | 主な性質 |
+| Specification | Key properties |
 |---|---|
-| 接続プール | 同じ接続を同時に2者へ貸さない。上限を超えない。未完了の接続を再利用しない。待機者がいつかは進む |
-| PostgreSQL / MySQLセッション | 応答を別のクエリに渡さない。エラー後に同期を回復するか破棄する。TLS必須時に平文へ降格しない |
-| トランザクション | 終了していない接続を返却しない。commitの結果不明を成功や失敗として扱わない |
-| PostgreSQLのcancel | 遅れて届いたcancelが、次の利用者のクエリを止めない |
-| Redis pipeline | 要求と応答の順序が一致する。push通知を通常の応答と取り違えない |
-| HTTP/1.1接続 | 前のbodyを次のリクエストとして解釈しない。1リクエストに最終レスポンスは1つ |
-| HTTPクライアント / Elasticsearch | 処理済みかもしれない非冪等リクエストを自動で再送しない |
-| 終了処理 | 新規受付を止めた後、処理中の仕事が終わるか期限が来るまで依存先を閉じない |
+| Connection pool | A connection is never leased to two tasks at once. The limit is never exceeded. Connections with unfinished work are never reused. Waiters eventually make progress |
+| PostgreSQL / MySQL session | A response never reaches the wrong query. After an error, the session resynchronizes or is discarded. Required TLS never falls back to plaintext |
+| Transactions | A connection with an open transaction is never returned to the pool. An unknown commit outcome is never treated as success or failure |
+| PostgreSQL cancellation | A late cancellation never stops the next user's query |
+| Redis pipeline | Responses match the order of requests. Push notifications are never mistaken for ordinary responses |
+| HTTP/1.1 connection | A leftover body is never parsed as the next request. Each request gets exactly one final response, unless the connection closes |
+| HTTP client / Elasticsearch | Non-idempotent requests that may have been processed are never retried automatically |
+| Shutdown | After new work stops being accepted, dependencies stay open until in-flight work finishes or the deadline passes |
 
-### 仕様の例
+### Example specification
 
-接続プールを単純化したものです。
+A simplified connection pool:
 
 ```quint
 module pool {
   pure val MAX = 2
-  var idle: Set[int]            // 待機中の接続
-  var leased: int -> int        // 接続 -> 借りているタスク
-  var dirty: Set[int]           // クエリの完了を確認できていない接続
+  var idle: Set[int]            // Idle connections
+  var leased: int -> int        // Connection -> task holding it
+  var dirty: Set[int]           // Connections whose query is not known to be complete
 
   val TASKS = 1.to(3)
-  val CONNS = 1.to(MAX + 1)     // 上限違反を表現できるよう1つ多くする
+  val CONNS = 1.to(MAX + 1)     // One extra, so that exceeding the limit is expressible
   val open = idle.union(leased.keys())
   def without(c) = leased.keys().exclude(Set(c)).mapBy(x => leased.get(x))
 
@@ -266,11 +286,11 @@ module pool {
     c.in(leased.keys()),
     idle' = idle, leased' = leased, dirty' = dirty.exclude(Set(c)),
   }
-  action release(c) = all {     // 完了を確認できた接続だけを返却する
+  action release(c) = all {     // Return only connections known to be clean
     c.in(leased.keys()), not(c.in(dirty)),
     idle' = idle.union(Set(c)), leased' = without(c), dirty' = dirty,
   }
-  action discard(c) = all {     // 切断や中断が起きた接続は破棄する
+  action discard(c) = all {     // Drop connections after a disconnect or interruption
     c.in(leased.keys()),
     idle' = idle, leased' = without(c), dirty' = dirty.exclude(Set(c)),
   }
@@ -282,76 +302,78 @@ module pool {
   }
 
   val safety = and {
-    idle.intersect(leased.keys()) == Set(),   // 待機中と貸出中が重ならない
-    open.size() <= MAX,                       // 上限を超えない
-    idle.intersect(dirty) == Set(),           // 未完了の接続を再利用しない
+    idle.intersect(leased.keys()) == Set(),   // Never both idle and leased
+    open.size() <= MAX,                       // Never exceed the limit
+    idle.intersect(dirty) == Set(),           // Never reuse unfinished connections
   }
 }
 ```
 
-この例は現時点でも試せます。`pool.qnt`として保存し、Node.jsとJavaがある環境で実行してください（Quint 0.35.0で確認）。
+You can try this example today. Save it as `pool.qnt` and run the following with Node.js and Java installed (tested with Quint 0.35.0):
 
 ```sh
 npx @informalsystems/quint@0.35.0 verify pool.qnt --backend=tlc --invariant=safety
 ```
 
-`release`から条件`not(c.in(dirty))`を外すと、`safety`に違反する手順が反例として表示されます。
+If you remove the `not(c.in(dirty))` condition from `release`, Quint reports a counterexample showing the steps that violate `safety`.
 
-### Quint以外の検証
+### Beyond Quint
 
-| 対象 | 方法 |
+| Target | Method |
 |---|---|
-| HTTP、JSON、DBプロトコルのパーサ | ファジング、ラウンドトリップテスト、不正入力のコーパス |
-| 値の変換（日時、数値、文字コード） | 境界値テスト、実サーバーとの往復 |
-| 切断、遅延、パケット分割 | 障害を注入するproxyを挟んだテスト |
-| 実サーバーとの互換性 | 対応バージョンごとの統合テスト |
-| メモリ、性能 | 長時間試験、ベンチマークの回帰検出 |
+| HTTP, JSON, and database protocol parsers | Fuzzing, round-trip tests, corpora of malformed input |
+| Value conversion (dates, numbers, character encodings) | Boundary tests, round trips through real servers |
+| Disconnects, delays, and fragmented packets | Tests through a fault-injecting proxy |
+| Compatibility with real servers | Integration tests for each supported version |
+| Memory and performance | Long-running tests, benchmark regression detection |
 
-## セキュリティ方針
+## Security
 
-- 証明書とホスト名の検証はデフォルトで有効。TLSを要求した接続は平文に戻さない
-- HTTPの曖昧なメッセージ（`Content-Length`と`Transfer-Encoding`の併用など）は、推測せず拒否する
-- ヘッダー、body、JSONの深さ、DBのメッセージ長に上限を設け、宣言された長さだけを信じてメモリを確保しない
-- MySQLの`LOCAL INFILE`には応答しない
-- Java標準のシリアライズを使わない。JSONから任意のクラスを生成する機能も持たない
-- 認証情報とバインド値は、ログと例外メッセージに出さない
-- 安定版までに、脆弱性の非公開報告窓口、修正対象バージョン、アドバイザリの公開手順を整備する
-- リリースには署名とSBOMを付け、再現可能なビルドにする
+- Certificate and hostname verification are on by default. A connection that requires TLS never falls back to plaintext.
+- Ambiguous HTTP messages, such as those with both `Content-Length` and `Transfer-Encoding`, are rejected rather than guessed at.
+- Headers, bodies, JSON depth, and database message lengths are limited. Memory is never allocated on the strength of a declared length alone.
+- MySQL `LOCAL INFILE` requests are refused.
+- Java serialization is not used, and JSON input can never select arbitrary classes to instantiate.
+- Credentials and bind values never appear in logs or exception messages.
+- Before the first stable release, we will set up private vulnerability reporting, a supported-versions policy, and an advisory process.
+- Releases will be signed, reproducible, and accompanied by an SBOM.
 
-依存ゼロは規約ではなくCIで守ります。`maven-enforcer-plugin`で外部のcompile / runtime依存を禁止し、`jdeps`で許可したJDKモジュール以外への参照を検出します。
+CI enforces zero dependencies. A custom Gradle check fails the build if a published module's runtime classpath contains anything other than Summar Loom modules, and `jdeps` detects references to JDK modules that are not on the allowlist.
 
-## AIを使った開発の進め方
+## Developing with AI
 
-実装の多くをAIで行います。AIが書いたことを品質の根拠にも免責にもせず、次の順序で進めます。
+AI will write much of the implementation. That is neither evidence of quality nor an excuse for its absence. Work proceeds in this order:
 
-1. **調べる** — 公開プロトコル仕様から対応範囲を決め、`docs/protocols/`に出典とともに記録する
-2. **仕様を書く** — 状態遷移と守るべき性質をQuintで書く。**性質の妥当性は人がレビューする**
-3. **仕様を検証する** — 反例がなくなるまで設計を直す。わざと壊した仕様で、性質が違反を検出できることも確かめる
-4. **実装する** — codec、state machine、transportの順に作る
-5. **突き合わせる** — トレース再生、ファジング、統合テストを通す
-6. **レビューする** — 人が差分を読む。認証、TLS、パーサは特に重点的に見る
+1. **Research.** Define the scope from public protocol specifications and record it with sources in `docs/protocols/`.
+2. **Specify.** Write the state transitions and required properties in Quint. **A human reviews whether the properties are the right ones.**
+3. **Verify the specification.** Revise the design until no counterexamples remain. Break the specification on purpose to confirm that the properties detect it.
+4. **Implement.** Build the codec, then the state machine, then the transport.
+5. **Check conformance.** Pass trace replay, fuzzing, and integration tests.
+6. **Review.** A human reads the diff, with particular attention to authentication, TLS, and parsers.
 
-仕様と実装が食い違ったとき、テストを通すために性質を弱めてはいけません。性質を変える場合は理由をADRに残します。また、既存ドライバのソースコードは移植せず、公開仕様と実サーバーの挙動をもとに実装します。
+When the specification and implementation disagree, never weaken a property just to make tests pass. Record the reason for any property change in an ADR. Do not port source code from existing drivers; implement from public specifications and the observed behavior of real servers.
 
-## ロードマップ
+## Roadmap
 
-順序は依存関係とリスクで決めています。まずPostgreSQLまでを縦に通し、開発手法が成り立つかを確かめてから横に広げます。
+The order reflects dependencies and risk. We first build a complete slice through PostgreSQL to find out whether this way of working holds up, then broaden the scope.
 
-| 段階 | 内容 | 完了条件 |
+| Milestone | Contents | Done when |
 |---|---|---|
-| M0 土台 | ビルド、CI、依存検査、接続プールの仕様と実装、トレース再生の仕組み | 仕様から実装までの検証がCIで一巡する |
-| M1 最小のWeb | core、json、HTTP/1.1サーバー、web、app | JSON APIのサンプルが動き、安全に終了できる |
-| M2 PostgreSQL | sql、postgres、マイグレーション | CRUDのサンプルが動き、切断とcancelの試験に通る |
-| M3 HTTPクライアント | http-client、elasticsearch | 再試行とノード障害の試験に通る |
-| M4 データストア拡充 | redis、mysql | 対応バージョンの統合テストに通る |
-| M5 安定化 | セキュリティレビュー、性能、API整理、ドキュメント | 安定版の検証条件を満たす |
-| 以降 | HTTP/2、WebSocket、OIDC、Redis Clusterなど | — |
+| M0 Foundation | Build, CI, dependency checks, connection pool specification and implementation, trace replay | CI runs the full path from specification to implementation |
+| M1 Minimal web | core, json, HTTP/1.1 server, web, app | A sample JSON API runs and shuts down safely |
+| M2 PostgreSQL | sql, postgres, migrations | A sample CRUD application runs, and disconnect and cancellation tests pass |
+| M3 HTTP client | http-client, elasticsearch | Retry and node failure tests pass |
+| M4 More data stores | redis, mysql | Integration tests pass for all supported versions |
+| M5 Stabilization | Security review, performance, API cleanup, documentation | The verification requirements for a stable release are met |
+| Later | HTTP/2, WebSocket, OIDC, Redis Cluster, and more | — |
 
-M0とM2の終わりに、検証にかかる手間と見つかった不具合を振り返り、進め方を続けるか見直すかを判断します。
+After M0 and M2, we will compare the verification effort with the defects it found and decide whether to continue or adjust the approach.
 
-## 未決事項
+## Open questions
 
-- **ライセンス** — 未定。決まるまで再利用の許諾はない。特許条項のあるApache License 2.0が有力候補
-- **Mavenの`groupId`** — `io.github.toduq`を仮置きとする
-- **recordマッピングの実装方式** — まずリフレクションで作り、性能を測ってからClass-File APIによるコード生成を検討する
-- **JDKの追従方針** — 最低バージョンは25。次のLTSが出たときに引き上げるかを決める
+- **Record mapping:** start with reflection, measure it, then consider code generation with the Class-File API.
+- **JDK baseline:** the minimum is Java 25. Whether to raise it will be decided when the next LTS is released.
+
+## License
+
+[MIT](LICENSE)
