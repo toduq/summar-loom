@@ -291,6 +291,63 @@ class WebApplicationTest {
         assertThrows(java.io.IOException.class, () -> post("/session/late", "a=b"), "Too late for the cookie");
     }
 
+    /** HttpClient does not allow all headers, such as Host. Returns the status. */
+    private static int sendRaw(int port, String method, String headers) throws Exception {
+        try (var socket = new java.net.Socket("localhost", port)) {
+            socket.getOutputStream().write((method + " /search HTTP/1.1\r\nConnection: close\r\nContent-Length: 0\r\n"
+                    + headers.replace(";", "\r\n") + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            String response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(response.contains("X-Filter: yes"), response);
+            return Integer.parseInt(response.split(" ")[1]);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        // Not a browser
+        "POST, Host: a.example, 200",
+        "POST, Host: a.example;Sec-Fetch-Site: same-origin, 200",
+        "POST, Host: a.example;Sec-Fetch-Site: none, 200",
+        "POST, Host: a.example;Sec-Fetch-Site: cross-site, 403",
+        "POST, Host: a.example;Sec-Fetch-Site: same-site, 403",
+        "POST, Host: a.example;Sec-Fetch-Site: same-origin;Sec-Fetch-Site: cross-site, 403",
+        "GET, Host: a.example;Sec-Fetch-Site: cross-site;Origin: https://b.example, 200",
+        // Rejected before it is known whether the method is supported
+        "DELETE, Host: a.example;Sec-Fetch-Site: cross-site, 403",
+        "POST, Host: a.example;Origin: https://a.example, 200",
+        "POST, Host: A.example:8443;Origin: https://a.example:8443, 200",
+        "POST, Host: a.example;Origin: https://b.example, 403",
+        "POST, Host: a.example;Origin: https://a.example.b.example, 403",
+        "POST, Host: a.example;Origin: https://a.example:8443, 403",
+        "POST, Host: a.example;Origin: null, 403",
+        "POST, Host: null;Origin: null, 403",
+        // The more precise header decides
+        "POST, Host: a.example;Origin: https://a.example;Sec-Fetch-Site: cross-site, 403",
+    })
+    void rejectsChangesByOtherSites(String method, String headers, int status) throws Exception {
+        assertEquals(status, sendRaw(context.getBean(WebServer.class).getPort(), method, headers));
+    }
+
+    @Test
+    void configuresTheProtectionAgainstOtherSites() throws Exception {
+        String trusted = "Host: a.example;Sec-Fetch-Site: cross-site;Origin: https://app.example";
+        String other = "Host: a.example;Sec-Fetch-Site: cross-site;Origin: https://b.example";
+        try (var configured = SummarApplication.run(WebApplication.class, "--server.port=0",
+                "--server.csrf.trusted-origins=https://app.example, http://localhost:3000")) {
+            int port = configured.getBean(WebServer.class).getPort();
+            assertEquals(200, sendRaw(port, "POST", trusted));
+            assertEquals(403, sendRaw(port, "POST", other));
+        }
+        try (var configured = SummarApplication.run(WebApplication.class, "--server.port=0",
+                "--server.csrf.enabled=false")) {
+            assertEquals(200, sendRaw(configured.getBean(WebServer.class).getPort(), "POST", other));
+        }
+        for (String invalid : List.of("app.example", "https://app.example/", "https://*.example", "https://App.example",
+                "https://app.example:443", "null", "*")) {
+            assertThrows(IllegalArgumentException.class, () -> new CsrfProperties(true, List.of(invalid)), invalid);
+        }
+    }
+
     @Test
     void configuresSessions() throws Exception {
         try (var configured = SummarApplication.run(WebApplication.class, "--server.port=0",

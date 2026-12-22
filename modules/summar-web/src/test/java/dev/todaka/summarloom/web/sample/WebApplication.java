@@ -186,6 +186,7 @@ public class WebApplication {
     }
 
     @Component
+    @Order(-1)
     static class AttributeFilter implements Filter {
         @Override
         public void doFilter(HttpServerRequest request, HttpServerResponse response, FilterChain chain)

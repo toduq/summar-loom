@@ -4,9 +4,11 @@ import dev.todaka.summarloom.context.ApplicationContext;
 import dev.todaka.summarloom.context.AutoConfiguration;
 import dev.todaka.summarloom.context.Bean;
 import dev.todaka.summarloom.context.ConditionalOnMissingBean;
+import dev.todaka.summarloom.context.ConditionalOnProperty;
 import dev.todaka.summarloom.context.Configuration;
 import dev.todaka.summarloom.context.Import;
 import dev.todaka.summarloom.context.ObjectProvider;
+import dev.todaka.summarloom.context.Order;
 import dev.todaka.summarloom.context.Value;
 import dev.todaka.summarloom.json.JsonMapper;
 import java.time.Duration;
@@ -15,7 +17,7 @@ import java.util.List;
 
 /** Starts a web server in every application that uses this module. */
 @Configuration(proxyBeanMethods = false)
-@Import({ServerProperties.class, SessionProperties.class})
+@Import({ServerProperties.class, SessionProperties.class, CsrfProperties.class})
 public class WebAutoConfiguration implements AutoConfiguration {
 
     @Override
@@ -33,6 +35,14 @@ public class WebAutoConfiguration implements AutoConfiguration {
     @ConditionalOnMissingBean
     SessionRepository sessionRepository(SessionProperties properties) {
         return new MemorySessionRepository(properties.maxSessions(), System::nanoTime);
+    }
+
+    /** Filters with a negative order run before it, and therefore also for the requests it rejects. */
+    @Bean
+    @Order(0)
+    @ConditionalOnProperty(value = "server.csrf.enabled", matchIfMissing = true)
+    Filter csrfFilter(CsrfProperties properties) {
+        return new CsrfFilter(properties.trustedOrigins());
     }
 
     @Bean

@@ -318,6 +318,15 @@ Prefer interceptors to filters for this: their patterns are matched against the 
 
 Sessions are kept in memory and are lost when the application stops. To keep them elsewhere, declare a bean that implements the four methods of `SessionRepository`.
 
+### Requests from other sites
+
+Browsers send cookies even if another site causes the request. Requests other than `GET`, `HEAD`, `OPTIONS`, and `TRACE` are therefore rejected with status 403 if a browser reports, with the headers `Sec-Fetch-Site` or `Origin`, that they come from another site or subdomain. There are no tokens, and clients other than browsers are not affected. Two things remain up to the application:
+
+- `GET` requests must not change anything.
+- Other sites that may send requests, such as a frontend on another domain, are listed in `server.csrf.trusted-origins`.
+
+The check is a filter with the order 0. Filters that should also run for rejected requests, such as one that sets security headers, need `@Order` with a negative value.
+
 ### Storing passwords
 
 Add the module `summar-security`, and declare the encoder as a bean:
@@ -360,6 +369,8 @@ It uses the PBKDF2 of the JDK with 600,000 iterations. bcrypt, scrypt, and Argon
 | `server.session.cookie.secure` | if TLS is used | Set it to `true` behind a proxy that handles TLS |
 | `server.session.cookie.same-site` | `lax` | `strict` or `none` |
 | `server.session.cookie.max-age` | — | How long browsers keep the cookie after the last request; by default, until they are closed |
+| `server.csrf.enabled` | `true` | Whether browser requests from other sites are rejected if they could change something |
+| `server.csrf.trusted-origins` | — | Origins that are accepted anyway, such as `https://app.example.com` |
 | `server.ssl.key-store`, `server.ssl.key-store-password` | — | Enable HTTPS |
 | `server.error.include-message` | `never` | `always` adds exception messages to error responses |
 | `summar.profiles.active` | — | Active profiles |
@@ -391,6 +402,7 @@ These simplifications are deliberate:
 - Request bodies have a size limit by default, and paths containing encoded slashes or `..` are rejected.
 - A returned `String` is sent as `text/plain` unless `produces` says otherwise, whatever the client accepts.
 - In error responses, headers set by filters and interceptors are kept. Those set by the controller that failed are dropped.
+- Protection against forged requests is active without a security library, and uses headers of the browser instead of tokens.
 - Attributes of sessions are stored as JSON as soon as they are set. `getAttribute` needs the type and returns a copy, and `getId` returns a hash of the cookie. Sessions are not available as `request.getSession()`, because the HTTP server does not know them.
 - A `HandlerMethodArgumentResolver` receives the `java.lang.reflect.Parameter`. It is asked before a parameter is bound to the request, so that clients cannot supply its value.
 - JSON numbers with a fraction are not silently truncated to integers.
@@ -521,7 +533,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 |---|---|---|---|
 | HTTP server | HTTP/1.1, TLS, keep-alive, streaming, graceful shutdown | Multipart, SSE | HTTP/2, WebSocket |
 | JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
-| Web | Routing, filters, interceptors, validation, error handling, sessions | CORS, CSRF, static files | OpenAPI, OIDC / JWT verification |
+| Web | Routing, filters, interceptors, validation, error handling, sessions, CSRF protection | CORS, static files | OpenAPI, OIDC / JWT verification |
 | Application | Dependency injection, configuration, lifecycle, events, structured logging | `@Scheduled`, `@Async`, metrics, trace context, health checks | OTLP export |
 | Security | Password hashing with PBKDF2 | — | Authorization rules |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
