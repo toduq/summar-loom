@@ -1,0 +1,15 @@
+plugins {
+    id 'summar.library'
+}
+
+dependencies {
+    api project(':summar-context')
+    api project(':summar-json')
+}
+
+// The integration tests are skipped without servers. See RedisOperationsTest
+tasks.named('test') {
+    ['SUMMAR_REDIS_TEST_PORT', 'SUMMAR_REDIS_TEST_CLUSTER_PORT', 'SUMMAR_REDIS_TEST_CA'].each { name ->
+        inputs.property(name, providers.environmentVariable(name)).optional(true)
+    }
+}

@@ -10,7 +10,7 @@ trap 'rm -rf "$logs"' EXIT
 
 port=8830
 running=
-for spec in core/pool mysql/session postgres/session; do
+for spec in core/pool mysql/session postgres/session redis/session redis/cluster; do
     port=$((port + 1))
     ./quint.sh verify "$spec.qnt" --server-endpoint="localhost:$port" \
         --inductive-invariant=inductive --invariant=safety >"$logs/$port" 2>&1 &

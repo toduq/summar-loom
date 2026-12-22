@@ -267,6 +267,15 @@ public final class ConnectionPool<C> implements AutoCloseable {
         }
     }
 
+    public boolean isClosed() {
+        lock.lock();
+        try {
+            return state.isClosed();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** Refuses new requests and closes the idle connections now, and the others when they are returned. */
     @Override
     public void close() {

@@ -27,3 +27,5 @@ generate http/http1 summar-http-server 25
 generate core/pool summar-core 60
 generate mysql/session summar-mysql 40
 generate postgres/session summar-postgres 40
+generate redis/session summar-redis 40
+generate redis/cluster summar-redis 40

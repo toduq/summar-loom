@@ -106,6 +106,43 @@ jobs:
           SUMMAR_POSTGRES_TEST_URL: jdbc:postgresql://127.0.0.1:5432/test
           SUMMAR_POSTGRES_TEST_CA: ${{ runner.temp }}/tls/ca.pem
 
+  redis:
+    name: Redis ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest supported version
+        version: ["7.2", "8.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+      - name: Start a single server and a cluster
+        run: |
+          modules/summar-redis/src/test/docker/certificates.sh "$RUNNER_TEMP/redis"
+          docker run --detach --name redis --network host --user "$(id -u)" --volume "$RUNNER_TEMP/redis:/data" \
+            --volume "$PWD/modules/summar-redis/src/test/docker:/scripts:ro" --entrypoint /scripts/servers.sh \
+            redis:${{ matrix.version }} /data 6379 7000
+          for i in $(seq 60); do
+            test -f "$RUNNER_TEMP/redis/ready" && exit
+            sleep 1
+          done
+          docker logs redis
+          tail "$RUNNER_TEMP"/redis/node-*/log
+          exit 1
+      - run: ./gradlew :summar-redis:check --console=plain
+        env:
+          SUMMAR_REDIS_TEST_PORT: 6379
+          SUMMAR_REDIS_TEST_CLUSTER_PORT: 7000
+          SUMMAR_REDIS_TEST_CA: ${{ runner.temp }}/redis/ca.pem
+
   specs:
     name: Verify specifications
     runs-on: ubuntu-24.04
