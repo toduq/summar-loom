@@ -264,6 +264,29 @@ In a cluster:
 - `delete`, `unlink`, `countExistingKeys`, `multiGet`, and `multiSet` accept keys of different slots and are then not atomic. Everything else that uses several keys, including transactions, needs keys of one slot: give them a common part in braces, such as `{user:1}:name` and `{user:1}:email`.
 - Replicas are never read, because their data can be outdated.
 
+### Storing passwords
+
+Add the module `summar-security`, and declare the encoder as a bean:
+
+```java
+@Bean
+PasswordEncoder passwordEncoder() {
+    return new Pbkdf2PasswordEncoder();
+}
+```
+
+```java
+String hash = account == null ? null : account.passwordHash();
+if (!encoder.matches(password, hash)) {    // null takes as long as a wrong password
+    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+}
+if (encoder.upgradeEncoding(hash)) {
+    accounts.updateHash(account.id(), encoder.encode(password));
+}
+```
+
+It uses the PBKDF2 of the JDK with 600,000 iterations. bcrypt, scrypt, and Argon2 are missing because the JDK does not have them. At most half of the processors compute hashes at once, so that logins cannot stop all other requests.
+
 ### Settings
 
 | Property | Default | Meaning |
@@ -344,6 +367,7 @@ summar-loom/
 │   ├── summar-http/                 # HTTP types and codec shared by server and client
 │   ├── summar-http-server/          # HTTP server
 │   ├── summar-context/              # Dependency injection, configuration, application startup
+│   ├── summar-security/             # Password hashing
 │   ├── summar-web/                  # Controllers, validation, web server auto-configuration
 │   ├── summar-http-client/        ○ # HTTP client
 │   ├── summar-sql/                  # Templates, transactions
@@ -399,6 +423,7 @@ graph TD
   json --> core
   context --> core
   context --> logging[summar-logging]
+  security[summar-security]
   server --> logging
 
   classDef planned stroke-dasharray: 5 5
@@ -408,6 +433,7 @@ graph TD
 These boundaries must hold:
 
 - Dependencies follow the arrows only, with no cycles.
+- `summar-security` depends on nothing.
 - `summar-logging` depends on nothing. Other modules log through `System.Logger`, so that those below `summar-context` also work without it.
 - `summar-context` knows nothing about the web. Command line applications can use it on its own.
 - Libraries contribute beans through the `AutoConfiguration` service, and applications can replace them with their own beans.
@@ -435,6 +461,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 | JSON | RFC 8259, records, JavaBeans, depth and number limits | Sealed interfaces, streaming | JSON Schema |
 | Web | Routing, filters, interceptors, validation, error handling | CORS, CSRF, sessions, static files | OpenAPI, OIDC / JWT verification |
 | Application | Dependency injection, configuration, lifecycle, events, structured logging | `@Scheduled`, `@Async`, metrics, trace context, health checks | OTLP export |
+| Security | Password hashing with PBKDF2 | — | Authorization rules |
 | HTTP client | — | HTTP/1.1, TLS, connection pooling, redirects, proxies, deadlines, safe retries | HTTP/2 |
 | PostgreSQL | Protocol 3.0, TLS, SCRAM-SHA-256 with channel binding, prepared statements, arrays, streaming, cancellation on timeout | — | `COPY`, `LISTEN/NOTIFY`, pipelining |
 | SQL | Connection pool, templates, transactions | Migrations, savepoints | — |
@@ -448,6 +475,7 @@ Protocol implementations have three layers: a **codec** (bytes to and from messa
 |---|---|
 | Spring Framework core, `application.yml` | `summar-context` |
 | Spring MVC + Hibernate Validator | `summar-web` |
+| Spring Security Crypto (`PasswordEncoder`) | `summar-security` |
 | Tomcat | `summar-http-server` |
 | Jackson | `summar-json` |
 | SLF4J + Logback | `summar-logging` |
